@@ -705,8 +705,13 @@
 
   const DEFAULTS = Object.freeze({
     budgetNis: 5000, feeRate: 0.0007, minFeeNis: 3, targetNis: 1, maxLossNis: 20,
-    holdMs: 60000, latencyMs: 1000, buyTimeoutMs: 4000, maxQuoteAgeMs: 1500,
-    maxGapMs: 3500, maxSpreadBps: 20, bidRises: 2, minRiseBps: 8
+    holdMs: 60000, latencyMs: 0, buyTimeoutMs: 4000, maxQuoteAgeMs: 1500,
+    horizonSec: 60, minWins: 2, lookbackMs: 10000, maxGapMs: 3500, maxSpreadBps: 20, bidRises: 2, minRiseBps: 8
+  });
+  const PROFILES = Object.freeze({
+    balanced: {label: "מאוזן", minWins: 2, lookbackMs: 10000, maxSpreadBps: 20, bidRises: 2, minRiseBps: 8},
+    patient: {label: "סלקטיבי", minWins: 3, lookbackMs: 20000, maxSpreadBps: 12, bidRises: 3, minRiseBps: 15},
+    active: {label: "רגיש", minWins: 1, lookbackMs: 6000, maxSpreadBps: 30, bidRises: 1, minRiseBps: 4}
   });
   const validNumber = value => typeof value === "number" && Number.isFinite(value);
 
@@ -714,7 +719,7 @@
     const result = {};
     for (const [key, fallback] of Object.entries(DEFAULTS)) {
       const value = options[key] ?? fallback;
-      if (!validNumber(value) || value <= 0) throw new Error("ערך הגדרה לא תקין: " + key);
+      if (!validNumber(value) || value < 0 || (value === 0 && key !== "latencyMs")) throw new Error("ערך הגדרה לא תקין: " + key);
       result[key] = value;
     }
     if (result.feeRate >= 1 || !Number.isSafeInteger(result.bidRises) ||
@@ -790,8 +795,95 @@
     return best;
   }
 
-  function createEngine(options = {}, onEvent = () => {}) {
+  // Compare both sides of the displayed book on the same trailing window.
+  function assessBook(batch, quotes, history, cash, settings, tracker) {
+    const nextHistory = new Map();
+    const rows = batch.quotes.map(raw => {
+      const q = quotes.get(raw.id);
+      const row = {id: raw.id, name: raw.name ?? raw.id, bid: raw.bid, ask: raw.ask,
+        last: raw.last, bidSize: raw.bidSize, askSize: raw.askSize, eligible: false};
+      if (!q) {
+        const observed = Object.hasOwn(raw, "observedMs") ? raw.observedMs : batch.timeMs;
+        if (!validNumber(observed) || observed < 0 || observed > batch.timeMs ||
+            batch.timeMs - observed > settings.maxQuoteAgeMs) row.reason = "זמן קליטה חסר או ישן";
+        else if (!(raw.bid > 0 && raw.ask >= raw.bid)) row.reason = "מחיר חסר או ספר מוצלב";
+        else row.reason = "כמות או ציטוט לא תקינים";
+        return row;
+      }
+      const trail = (history.get(q.id) ?? []).filter(point => point.t >= q.observedMs - settings.lookbackMs);
+      const last = trail.at(-1);
+      const fresh = !last || q.observedMs > last.t;
+      if (fresh) trail.push({t: q.observedMs, bid: q.bid, ask: q.ask});
+      nextHistory.set(q.id, trail);
+      const first = trail[0];
+      let rises = 0, askDirection = 0, travel = 0, lastBidRise = -Infinity;
+      for (let i = 1; i < trail.length; i++) {
+        travel += Math.abs(trail[i].bid - trail[i-1].bid);
+        if (trail[i].bid > trail[i-1].bid) { rises++; lastBidRise = trail[i].t; }
+        const change = trail[i].ask - trail[i-1].ask;
+        if (change) askDirection = Math.sign(change);
+      }
+      row.efficiency = travel > 0 ? Math.max(0, q.bid - first.bid) / travel : 0;
+      row.bidDelta = fresh && last ? q.bid - last.bid : null;
+      row.askDelta = fresh && last ? q.ask - last.ask : null;
+      row.updates = trail.length;
+      row.bidSteps = rises;
+      row.riseBps = 10000 * (q.bid / first.bid - 1);
+      row.askBps = 10000 * (q.ask / first.ask - 1);
+      row.spreadBps = 10000 * (q.ask - q.bid) / q.ask;
+      row.units = Math.min(q.bidSize, q.askSize, affordableUnits(q.ask, cash, settings));
+      row.limitNis = q.ask;
+      const matches = tracker.matches(q.id);
+      row.cases = matches.length;
+      row.wins = matches.filter(item => item.netNis > 0).length;
+      row.meanNet = row.cases ? matches.reduce((sum, item) => sum + item.netNis, 0) / row.cases : null;
+      row.pattern = tracker.pattern(q.id);
+      const recentResult = tracker.forStock(q.id);
+      row.windowNet = recentResult && batch.timeMs - recentResult.to <= settings.maxGapMs ? recentResult.netNis : null;
+      if (row.units > 0) {
+        const cost = row.units * q.ask;
+        const required = cost + feeNis(cost, settings) + settings.targetNis;
+        row.targetBid = Math.max(required + settings.minFeeNis, required / (1 - settings.feeRate)) / row.units;
+        // Reprice each comparable historical return at today's entry size and fees.
+        if (row.cases) {
+          row.historyNet = matches.reduce((sum, item) => {
+            const projectedSale = cost * item.bid / item.ask;
+            return sum + projectedSale - feeNis(projectedSale, settings) - cost - feeNis(cost, settings);
+          }, 0) / row.cases;
+        }
+        const movement = Math.min(q.bid - first.bid, q.ask - first.ask);
+        const sale = row.units * Math.max(0, q.bid + movement * row.efficiency);
+        row.waveNet = sale - feeNis(sale, settings) - cost - feeNis(cost, settings);
+        const weight = Math.min(0.7, row.cases / (row.cases + 4));
+        row.score = (1 - weight) * row.waveNet + weight * (row.historyNet ?? 0);
+      }
+      if (!row.units) row.reason = "תקציב זמין אינו מספיק";
+      else if (!last) row.reason = "איסוף היסטוריה";
+      else if (askDirection < 0) row.reason = "השינוי האחרון ב־ASK היה ירידה";
+      else if (row.spreadBps > settings.maxSpreadBps) row.reason = "מרווח רחב";
+
+      else if (!fresh || q.observedMs - lastBidRise > 3000 || q.bid < last.bid || row.askBps <= 0 || rises < settings.bidRises || row.riseBps < settings.minRiseBps)
+        row.reason = "ממתינה להתחזקות נוספת ב־BID";
+      else if (row.score < settings.targetNis) row.reason = "הציון בשקלים לאחר עמלות מתחת ליעד";
+      else if (row.wins < settings.minWins && !(settings.minWins < 3 && row.efficiency >= 0.75 &&
+          (row.windowNet > 0 || row.waveNet >= 2 * settings.targetNis)))
+        row.reason = "הגל עדיין חלש לפתיחת עסקה ללא היסטוריה מספקת";
+      else {
+        row.eligible = true;
+        row.reason = row.wins >= settings.minWins && row.meanNet > 0 ? "גל עולה עם חזרות רווחיות" : "גל עולה בשני צדי הספר";
+      }
+      return row;
+    });
+    rows.sort((a, b) => Number(b.eligible) - Number(a.eligible) ||
+      (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.id.localeCompare(b.id));
+    return {history: nextHistory, rows};
+  }
+
+  function createEngine(options = {}, onEvent = () => {}, strategy = "book") {
+    if (!["book", "baseline"].includes(strategy)) throw new Error("Unknown strategy");
     const settings = settingsFrom(options);
+    let history = new Map(), rows = [];
+    const tracker = strategy === "book" ? createOpportunityTracker(settings.horizonSec, settings) : null;
     let cashNis = settings.budgetNis;
     let realizedNis = 0, closed = 0, wins = 0, count = 0;
     let firstMs = null, lastMs = null, segment = null;
@@ -809,29 +901,43 @@
         return;
       }
       const quote = quotes.get(pending.id);
-      if (!quote || quote.observedMs < pending.readyMs) return;
+      if (!quote || quote.observedMs <= (pending.afterObservedMs ?? -Infinity) || (settings.latencyMs > 0 && quote.observedMs < pending.readyMs)) return;
       if (pending.side === "buy") {
-        if (quote.ask > pending.limitNis || quote.askSize < pending.units) return;
-        const gross = quote.ask * pending.units;
+        const units = Math.min(pending.units, quote.askSize,
+          affordableUnits(quote.ask, Math.min(settings.budgetNis, cashNis), settings));
+        if (!units) { cancelEntry(timeMs, "cash", events); return; }
+        const gross = quote.ask * units;
         const fee = feeNis(gross, settings);
         position = {
-          id: pending.id, name: pending.name, units: pending.units, timeMs,
-          priceNis: quote.ask, feeNis: fee, costNis: gross + fee
+          id: pending.id, name: pending.name, units, timeMs, requestedUnits: pending.units,
+          priceNis: quote.ask, feeNis: fee, costNis: gross + fee, partialNetNis: 0
         };
         cashNis -= position.costNis;
         events.push({type: "buy-filled", ...position});
       } else {
-        if (quote.bidSize < position.units) return;
-        const gross = quote.bid * position.units;
+        const units = Math.min(quote.bidSize, position.units);
+        const fraction = units / position.units;
+        const gross = quote.bid * units;
         const fee = feeNis(gross, settings);
-        const netNis = gross - fee - position.costNis;
+        const cost = position.costNis * fraction;
+        const netNis = gross - fee - cost;
         cashNis += gross - fee;
         realizedNis += netNis;
-        closed++;
-        if (netNis > 0) wins++;
+        position.partialNetNis += netNis;
         events.push({type: "sell-filled", timeMs, id: position.id, name: position.name,
-          units: position.units, priceNis: quote.bid, feeNis: fee, netNis, reason: pending.reason,
-          holdMs: timeMs - position.timeMs, buyFeeNis: position.feeNis});
+          units, priceNis: quote.bid, feeNis: fee, netNis, reason: pending.reason,
+          holdMs: timeMs - position.timeMs, buyFeeNis: position.feeNis * fraction});
+        if (units < position.units) {
+          position.units -= units;
+          position.costNis -= cost;
+          position.feeNis *= 1 - fraction;
+          pending.units = position.units;
+          pending.afterObservedMs = quote.observedMs;
+          pending.readyMs = timeMs + settings.latencyMs;
+          return;
+        }
+        closed++;
+        if (position.partialNetNis > 0) wins++;
         position = null;
       }
       pending = null;
@@ -840,11 +946,10 @@
     function makeDecision(timeMs, events) {
       if (position) {
         const quote = quotes.get(position.id);
-        const net = quote && quote.bidSize >= position.units ? exitNet(position, quote.bid, settings) : null;
+        const net = quote ? position.partialNetNis + exitNet(position, quote.bid, settings) : null;
         let reason = null;
-        if (net !== null && net >= settings.targetNis) reason = "target";
-        else if (net !== null && net <= -settings.maxLossNis) reason = "stop";
-        else if (timeMs - position.timeMs >= settings.holdMs) reason = "timeout";
+        if (net !== null && net <= -settings.maxLossNis) reason = "stop";
+        else if (timeMs - position.timeMs >= Math.min(settings.holdMs, settings.horizonSec * 1000)) reason = "timeout";
         if (reason) {
           pending = {side: "sell", id: position.id, name: position.name, units: position.units,
             indicativeBidNis: quote?.bid ?? null, readyMs: timeMs + settings.latencyMs, reason};
@@ -852,7 +957,7 @@
         }
         return;
       }
-      const candidate = bestEntry(quotes, momentum, Math.min(cashNis, settings.budgetNis), settings);
+      const candidate = strategy === "baseline" ? bestEntry(quotes, momentum, Math.min(cashNis, settings.budgetNis), settings) : rows.find(row => row.eligible);
       if (candidate) {
         pending = {...candidate, side: "buy", readyMs: timeMs + settings.latencyMs,
           expiresMs: timeMs + settings.buyTimeoutMs};
@@ -881,6 +986,7 @@
       const nextQuotes = usableQuotes(batch, settings);
       if (lastMs !== null && (timeMs - lastMs > settings.maxGapMs || segment !== nextSegment)) {
         momentum.clear();
+        history.clear();
         if (pending?.side === "buy") cancelEntry(timeMs, "gap", events);
         if (position) {
           unresolved = position;
@@ -894,16 +1000,107 @@
       segment = nextSegment;
       count++;
       quotes = nextQuotes;
-      momentum = momentumFor(quotes, momentum);
+      if (strategy === "baseline") momentum = momentumFor(quotes, momentum);
+      else {
+        const capacity = position || unresolved ? settings.budgetNis : Math.min(cashNis, settings.budgetNis);
+        tracker.ingest(batch, quotes);
+        const book = assessBook(batch, quotes, history, capacity, settings, tracker);
+        rows = book.rows;
+        history = book.history;
+      }
       if (!unresolved) {
         if (pending) settlePending(timeMs, events);
-        else makeDecision(timeMs, events);
+        else {
+          makeDecision(timeMs, events);
+          if (pending && settings.latencyMs === 0) settlePending(timeMs, events);
+        }
       }
       for (const event of events) onEvent(Object.freeze(event));
       return events;
     }
 
-    return Object.freeze({ingest, snapshot, settings});
+    return Object.freeze({ingest, snapshot, settings, tracker, marketRows: () => rows.map(row => ({...row}))});
+  }
+
+  function createOpportunityTracker(seconds, options) {
+    if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 300) throw new Error("חלון המעקב הוא 1–300 שניות");
+    const settings = settingsFrom(options);
+    let waiting = new Map(), latest = new Map(), recent = [];
+    let lastMs = null, segment, measured = 0, profitable = 0, missing = 0;
+    let previous = new Map(), patterns = new Map(), positive = [], crosses = 0, episodes = 0;
+    const inProfit = new Set();
+    const evidence = new Map();
+    const key = (id, pattern) => JSON.stringify([id, pattern]);
+    function ingest(batch, quotes = usableQuotes(batch, settings)) {
+      if (lastMs !== null && (batch.timeMs - lastMs > settings.maxGapMs || batch.segment !== segment)) {
+        for (const queue of waiting.values()) missing += queue.length;
+        waiting.clear();
+        latest.clear();
+        previous.clear();
+        evidence.clear();
+        inProfit.clear();
+      }
+      lastMs = batch.timeMs;
+      segment = batch.segment;
+      const completed = [];
+      for (const [id, queue] of waiting) {
+        const q = quotes.get(id);
+        let used = 0;
+        for (const entry of queue) {
+          if (q && q.observedMs >= entry.due && q.observedMs <= entry.due + settings.maxQuoteAgeMs) {
+            if (q.bidSize >= entry.units) {
+              const netNis = exitNet(entry, q.bid, settings);
+              const result = {id, name: q.name ?? id, from: entry.from, to: q.observedMs,
+                units: entry.units, ask: entry.ask, bid: q.bid, netNis, pattern: entry.pattern};
+              const bucketKey = key(id, entry.pattern);
+              const bucket = evidence.get(bucketKey) ?? [];
+              if (!bucket.length || entry.from >= bucket.at(-1).to) {
+                bucket.push(result);
+                if (bucket.length > 20) bucket.shift();
+                evidence.set(bucketKey, bucket);
+              }
+              if (q.bid > entry.ask) crosses++;
+              if (netNis > 0 && !inProfit.has(id)) { result.startOfWave = true; episodes++; }
+              if (netNis > 0) inProfit.add(id);
+              else inProfit.delete(id);
+              completed.push(result);
+              latest.set(id, result);
+              measured++;
+              if (netNis > 0) profitable++;
+            } else { missing++; inProfit.delete(id); }
+          } else if (batch.timeMs > entry.due + settings.maxQuoteAgeMs * 2) { missing++; inProfit.delete(id); }
+          else break;
+          used++;
+        }
+        if (used) queue.splice(0, used);
+        if (!queue.length) waiting.delete(id);
+      }
+      patterns = new Map();
+      for (const [id, q] of quotes) {
+        const prior = previous.get(id);
+        const direction = delta => delta > 0 ? "עולה" : delta < 0 ? "יורד" : "יציב";
+        const spreadBps = (q.ask / q.bid - 1) * 10000;
+        const pattern = prior ? "BID " + direction(q.bid - prior.bid) + " · ASK " +
+          direction(q.ask - prior.ask) + " · מרווח " + (spreadBps <= 10 ? "עד 0.1%" : spreadBps <= 20 ? "עד 0.2%" : "מעל 0.2%") : "תחילת רצף";
+        patterns.set(id, pattern);
+        const units = Math.min(q.askSize, affordableUnits(q.ask, settings.budgetNis, settings));
+        if (!units) continue;
+        if (!waiting.has(id)) waiting.set(id, []);
+        const queue = waiting.get(id);
+        if (queue.length && queue.at(-1).from >= q.observedMs) continue;
+        const cost = units * q.ask;
+        queue.push({from: q.observedMs, due: q.observedMs + seconds * 1000, units,
+          ask: q.ask, pattern, costNis: cost + feeNis(cost, settings)});
+      }
+      previous = quotes;
+      if (completed.length) {
+        recent = completed.concat(recent).slice(0, 120);
+        positive = completed.filter(item => item.startOfWave).concat(positive).slice(0, 120);
+      }
+    }
+    return {ingest, snapshot: () => ({seconds, measured, profitable, crosses, episodes, missing, recent: recent.slice(), positive: positive.slice()}),
+      forStock: id => latest.get(id), pattern: id => patterns.get(id),
+      matches: id => (evidence.get(key(id, patterns.get(id))) ?? []).filter(item => item.to >= lastMs - 600000)};
   }
 
   function fromExperiment005Cycle(cycle, names = new Map(), priceScale = 0.01) {
@@ -942,13 +1139,19 @@
   function demoBatches() {
     const prices = [9.98, 9.99, 10, 10, 10.01, 10.04, 10.05, 10.05, 10.05,
       10.06, 10.07, 10.07, 10.05, 10.02, 10.01, 10.01];
+    // A repeated rise followed by a reversal exercises both sides of the tracker.
+    for (let i = 0; i < 110; i++) {
+      const phase = i % 28;
+      const steps = phase < 17 ? phase : 16 - 2 * (phase - 16);
+      prices.push(Number((10 + steps * 0.012).toFixed(3)));
+    }
     return prices.map((bid, i) => ({timeMs: i * 1000, quotes: [
-      {id: "1001", name: "מניית דמה", bid, ask: Number((bid + 0.01).toFixed(2)), bidSize: 1000, askSize: 1000},
-      {id: "1002", name: "מניית דמה ב׳", bid: 20, ask: 20.01, bidSize: 1000, askSize: 1000}
+      {id: "1001", name: "מניית דמה", last: bid, bid, ask: Number((bid + 0.008).toFixed(3)), bidSize: 1000, askSize: 1000},
+      {id: "1002", name: "מניית דמה ב׳", last: 20, bid: 20, ask: 20.01, bidSize: 1000, askSize: 1000}
     ]}));
   }
 
-  const api = Object.freeze({DEFAULTS, createEngine, feeNis, affordableUnits, fromExperiment005Cycle, readRecording, demoBatches});
+  const api = Object.freeze({DEFAULTS, PROFILES, createEngine, createOpportunityTracker, feeNis, affordableUnits, fromExperiment005Cycle, readRecording, demoBatches});
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.MarketFlowV3Engine = api;
 })(globalThis);
@@ -959,12 +1162,17 @@
 
   const Engine = root.MarketFlowV3Engine;
   if (!Engine) throw new Error("יש לטעון קודם את engine.js");
+  const version = "v3-wave-1";
+  if (root.MarketFlowV3 && root.MarketFlowV3.version !== version) {
+    root.alert("גרסה קודמת של Market Flow פתוחה. רענן את הטאב והרץ שוב את הסקריפט החדש.");
+    return;
+  }
   if (root.MarketFlowV3) {
     root.MarketFlowV3.mount();
     return;
   }
 
-  const reasons = {target: "יעד רווח", stop: "סף הפסד", timeout: "זמן החזקה", expired: "תוקף הפקודה", gap: "פער בנתונים"};
+  const reasons = {cash: "תקציב זמין אינו מספיק", reversal: "שני צדי הספר נחלשו", target: "יעד רווח", stop: "סף הפסד", timeout: "זמן החזקה", expired: "תוקף הפקודה", gap: "פער בנתונים"};
   const kinds = {"buy-signal": "החלטת קנייה", "buy-filled": "קנייה מדומה", "buy-cancelled": "קנייה בוטלה",
     "sell-signal": "החלטת מכירה", "sell-filled": "מכירה מדומה", unresolved: "פוזיציה לא מתומחרת"};
   const number = new Intl.NumberFormat("he-IL", {maximumFractionDigits: 2, minimumFractionDigits: 2});
@@ -985,7 +1193,7 @@
     h2 {font-size:19px; margin-bottom:12px}
     .settings,.actions {margin-bottom:14px}
     label {display:grid; gap:4px; color:#c1d3dd; font-size:13px}
-    input[type=number],button {font:inherit; background:#172731; color:#eef4f7; padding:8px 12px;
+    input,select,button {font:inherit; background:#172731; color:#eef4f7; padding:8px 12px;
       border:1px solid #39515e; border-radius:6px}
     input[type=number] {width:112px}
     button {cursor:pointer; font-weight:600}
@@ -1004,6 +1212,15 @@
     th {background:#172731; color:#d4e4ea}
     tbody tr:last-child td {border-bottom:0}
     .empty {padding:14px; color:#c5d6df}
+    [hidden] {display:none!important}
+    nav {display:flex; flex-wrap:wrap; gap:6px; border-bottom:1px solid #39515e; padding:8px 0; margin-bottom:12px}
+    nav [aria-pressed=true] {background:#a9ebcc; color:#102923}
+    .booktools {display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0}
+    .detail {background:#1c303b; border-inline-start:3px solid #a9ebcc; padding:10px 14px; margin:12px 0}
+    .table {max-height:54vh} th {position:sticky; top:0} td {padding:6px 10px}
+    .leader {font-size:clamp(18px,2.5vw,27px); color:#c0efda; margin:18px 0}
+    tr[data-picked=true] {background:#203a40}
+    tr[data-ready=true] td:first-child {color:#a9ebcc; font-weight:bold}
     .positive {color:#a9ebcc} .negative {color:#ffbca6}
   `;
 
@@ -1036,12 +1253,17 @@
     const isLeumi = root.location.origin === "https://hb2.bankleumi.co.il";
     if (isLeumi) button(header, "סגור", close);
     const settings = add(main, "div", null, "settings");
+    const profile = add(add(settings, "label", "פרופיל דירוג"), "select");
+    for (const [key, spec] of Object.entries(Engine.PROFILES)) add(profile, "option", spec.label).value = key;
+    profile.value = "balanced";
     const budget = input(settings, "תקציב (₪)", 5000, 1, 100000000);
     const target = input(settings, "יעד נטו לעסקה (₪)", 1, 0.01, 100000000);
     const loss = input(settings, "סף הפסד (₪)", 20, 0.01, 100000000);
     const hold = input(settings, "החזקה מרבית (שניות)", 60, 1, 3600);
-    const delay = input(settings, "השהיית ביצוע (מ״ש)", 1000, 1, 30000);
-    const fields = [budget, target, loss, hold, delay];
+    const delay = input(settings, "השהיית ביצוע (מ״ש)", 0, 1, 30000);
+    delay.min = 0;
+    const horizon = input(settings, "חלון ASK→BID (שניות)", 60, 1, 300);
+    const fields = [budget, target, loss, hold, delay, horizon];
     add(main, "p", "עמלה לכל צד 0.07%, מינימום 3 ₪. התוצאות אחרי עמלות ולפני מס.", "notice");
     const actions = add(main, "div", null, "actions");
     const demo = button(actions, "הרץ דוגמה", () => runReplay(Engine.demoBatches(), "דוגמה סינתטית"), "primary");
@@ -1055,28 +1277,84 @@
     const stop = isLeumi ? button(actions, "עצור קליטה", stopLive) : null;
     const save = isLeumi ? button(actions, "ייצא דגימות", saveCapture) : null;
     const exportJournal = button(actions, "ייצא יומן", () => download("market-flow-v3-journal.json", {
-      source, settings: engine.settings, summary: engine.snapshot(), events: journal
+      source, profile: sessionData.profile, settings: engine.settings, summary: engine.snapshot(), events: journal,
+      baseline: sessionData.baseline.snapshot(), opportunities: sessionData.tracker.snapshot()
     }));
     const notice = add(main, "p", "בחר הקלטה או הרץ את הדוגמה.", "notice");
     notice.setAttribute("role", "status");
+    const policy = add(main, "p", null, "detail");
+    profile.title = "החלפת פרופיל מתחילה הרצה חדשה";
+    function showPolicy() {
+      const spec = Engine.PROFILES[profile.value];
+      policy.textContent = spec.label + " · חלון דירוג " + spec.lookbackMs/1000 + " שניות · לפחות " +
+        spec.bidRises + " עליות BID · עליית BID מזערית " + spec.minRiseBps/100 + "% · מרווח מרבי " +
+        spec.maxSpreadBps/100 + "% · מינימום " + spec.minWins + " חזרות לאישור היסטורי. " + (profile.value === "patient" ? "נדרש אישור היסטורי." : "גם גל חדש וחזק יכול להיכנס.");
+    }
+    showPolicy();
     const metrics = add(main, "div", null, "metrics");
     const values = ["רווח ממומש", "נטו לדקת הקלטה", "עסקאות שנסגרו", "דגימות", "ציטוטים תקינים", "פוזיציה"].map(label => {
       const item = add(metrics, "div", null, "metric");
       add(item, "span", label);
       return add(item, "b", "—");
     });
-    add(main, "h2", "יומן החלטות וביצועים");
-    const table = add(add(main, "div", null, "table"), "table");
+    const nav = add(main, "nav");
+    const market = add(main, "section"), log = add(main, "section"), opportunities = add(main, "section");
+    const compare = add(main, "section");
+    const panes = [market, log, opportunities, compare];
+    const tabs = ["מניות ודירוג", "יומן עסקאות", "מעקב ASK → BID", "השוואת מנועים"].map((label, i) =>
+      button(nav, label, () => { selectTab(i); render(); }));
+    function selectTab(index) {
+      panes.forEach((pane, i) => { pane.hidden = i !== index; tabs[i].setAttribute("aria-pressed", String(i === index)); });
+    }
+    selectTab(0);
+    function dataTable(parent, cols) {
+      const t = add(add(parent, "div", null, "table"), "table");
+      const h = add(add(t, "thead"), "tr");
+      for (const label of cols) add(h, "th", label).scope = "col";
+      return add(t, "tbody");
+    }
+    function cells(parent, data) {
+      const row = add(parent, "tr");
+      for (const value of data) add(row, "td", String(value ?? "—"));
+      return row;
+    }
+    const leader = add(market, "h2", "ממתין לדירוג מניות", "leader");
+    const bookTools = add(market, "div", null, "booktools");
+    const query = add(bookTools, "input");
+    query.type = "search"; query.placeholder = "חיפוש שם או מספר נייר"; query.setAttribute("aria-label", query.placeholder);
+    query.value = "";
+    let page = 0, selectedId = null, lastReplay = null;
+    query.addEventListener("input", () => { page = 0; render(); });
+    const prev = button(bookTools, "הקודם", () => { page--; render(); });
+    const next = button(bookTools, "הבא", () => { page++; render(); });
+    const pageInfo = add(bookTools, "span", "ממתין לציטוטים");
+    const detail = add(market, "p", "בחר מניה בטבלה כדי לראות את חישוב הדירוג שלה.", "detail");
+    const bookBody = dataTable(market, ["דירוג", "מניה / מספר", "LAST ₪", "BID ₪", "כמות BID", "ASK ₪", "כמות ASK",
+      "מרווח %", "חזרות רווחיות / נמדדות", "ציון משולב (₪)", "הסבר"]);
+    const oppInfo = add(opportunities, "p", null, "notice");
+    const profitableOnly = add(add(opportunities, "label", "הצג רק תחילת רצף רווחי"), "input");
+    profitableOnly.type = "checkbox";
+    profitableOnly.checked = true;
+    profitableOnly.addEventListener("change", render);
+    const oppBody = dataTable(opportunities, ["מניה", "התחלה בשניות", "משך בשניות", "ASK כניסה ₪",
+      "BID יציאה ₪", "יחידות", "רווח אחרי עמלות ₪"]);
+    add(compare, "p", "שתי השיטות מקבלות אותם ציטוטים, תקציב, עמלות והשהיה. קו הבסיס נכנס לפי שתי עליות BID רצופות. העמודה הפתוחה מציגה אומדן לפי BID.", "notice");
+    const compBody = dataTable(compare, ["שיטה","עסקאות סגורות","רווחיות","נטו ממומש","נטו לדקה","פוזיציה בסוף","נטו פתוח"]);
+    const price = value => Number.isFinite(value) ? value.toLocaleString("he-IL", {maximumFractionDigits: 5}) : "—";
+    const pct = value => Number.isFinite(value) ? (value/100).toFixed(3) : "—";
+
+    add(log, "h2", "יומן החלטות וביצועים");
+    const table = add(add(log, "div", null, "table"), "table");
     const headings = add(add(table, "thead"), "tr");
     for (const name of ["שניות מתחילת הרצף", "פעולה", "מניה", "יחידות", "שער (₪)", "רווח נטו", "סיבה"]) {
       const cell = add(headings, "th", name);
       cell.scope = "col";
     }
     const body = add(table, "tbody");
-    const empty = add(main, "p", "הפעולות יופיעו כאן במהלך ההרצה.", "empty");
+    const empty = add(log, "p", "הפעולות יופיעו כאן במהלך ההרצה.", "empty");
     let engine = null, journal = [], capture = [], source = null, firstMs = 0;
     let collector = null, reading = false, stopping = false, active = true, repaint = null;
-    let sourceError = null;
+    let sourceError = null, sessionData = null;
 
     function status(message, error = false) {
       notice.textContent = message;
@@ -1086,6 +1364,7 @@
     function syncButtons() {
       const busy = reading || !!collector || stopping;
       for (const control of [demo, choose, ...fields]) control.disabled = busy;
+      profile.disabled = reading || stopping;
       exportJournal.disabled = !engine?.snapshot().count;
       if (start) {
         start.disabled = busy;
@@ -1096,12 +1375,18 @@
 
     function createSession(label) {
       for (const field of fields) if (!field.reportValidity()) throw new Error("יש לתקן את ערכי ההגדרות");
-      return {label, events: [], options: {budgetNis: budget.valueAsNumber, targetNis: target.valueAsNumber,
-        maxLossNis: loss.valueAsNumber, holdMs: hold.valueAsNumber * 1000, latencyMs: delay.valueAsNumber,
-        buyTimeoutMs: Math.max(4000, delay.valueAsNumber + 3000)}};
+      const common = {budgetNis: budget.valueAsNumber, targetNis: target.valueAsNumber,
+        maxLossNis: loss.valueAsNumber, holdMs: hold.valueAsNumber * 1000, latencyMs: delay.valueAsNumber, horizonSec: horizon.valueAsNumber,
+        buyTimeoutMs: Math.max(4000, delay.valueAsNumber + 3000)};
+      const spec = Engine.PROFILES[profile.value];
+      return {label, profile: spec.label, events: [], options: {...common, ...spec},
+        baseline: Engine.createEngine(common, undefined, "baseline"),
+        tracker: null};
     }
 
     function applySession(session, nextEngine, nextFirstMs) {
+      page = 0; selectedId = null; sessionData = session;
+      session.tracker = nextEngine.tracker;
       source = session.label;
       journal = session.events;
       engine = nextEngine;
@@ -1117,12 +1402,55 @@
       const display = [money(state.realizedNis), money(state.netPerMinute),
         state.closed + " · " + state.wins + " רווחיות", state.count, state.quoteCount, position];
       display.forEach((value, index) => { values[index].textContent = String(value); });
+      const rows = engine.marketRows();
+      const top = rows[0];
+      leader.textContent = !top ? "ממתין לדירוג מניות" : top.eligible ?
+        "מובילה לכניסה · " + top.name + " · " + top.reason :
+        "בראש המעקב · " + top.name + " · כרגע אין מועמדת שעומדת בתנאי הכניסה";
+      const search = query.value.trim().toLowerCase();
+      const matches = rows.map((r, i) => ({r, rank: i+1})).filter(({r}) => (r.name + " " + r.id).toLowerCase().includes(search));
+      const pages = Math.max(1, Math.ceil(matches.length/30));
+      page = Math.min(Math.max(0, page), pages-1);
+      prev.disabled = page === 0; next.disabled = page+1 >= pages;
+      pageInfo.textContent = matches.length + " מניות · עמוד " + (page+1) + " מתוך " + pages;
+      bookBody.replaceChildren();
+      for (const {r, rank} of matches.slice(page*30, page*30+30)) {
+        const line = add(bookBody, "tr");
+        line.dataset.ready = String(r.eligible);
+        line.dataset.picked = String(r.id === selectedId);
+        add(line, "td", String(rank));
+        button(add(line, "td"), r.name + " · " + r.id, () => { selectedId = r.id; render(); });
+        for (const v of [price(r.last),price(r.bid),r.bidSize,price(r.ask),r.askSize,pct(r.spreadBps),r.cases == null ? "—" : r.wins + " / " + r.cases,money(r.score),r.reason]) add(line, "td", String(v ?? "—"));
+      }
+      const focus = rows.find(r => r.id === selectedId) ?? rows[0];
+      if (focus) {
+        const result = sessionData.tracker.forStock(focus.id);
+        const execution = state.unresolved ? "המסחר מושהה בגלל פער" : state.pending ? "הוראה ממתינה" :
+          state.position ? "פוזיציה פתוחה" : "פנוי לכניסה";
+        detail.textContent = [focus.name + " · " + focus.reason, "שינוי BID " + pct(focus.riseBps) + "% / ASK " + pct(focus.askBps) + "%",
+          "יעילות כיוון " + (Number.isFinite(focus.efficiency) ? Math.round(100*focus.efficiency)+"%" : "—"), "כמות להדמיה " + (focus.units ?? "—"), "BID הדרוש ליעד ₪ " + price(focus.targetBid),
+          focus.pattern ?? "", "ממוצע היסטורי " + money(focus.meanNet), "תרחיש גל לאחר עמלות " + money(focus.waveNet), "ציון משולב " + money(focus.score), execution, "מדידת ASK→BID אחרונה " + money(result?.netNis)].join("  |  ");
+      } else detail.textContent = "ממתין לציטוטים";
+      const track = sessionData.tracker.snapshot();
+      oppInfo.textContent = "קנייה ב־ASK ומכירה כעבור " + track.seconds + " שניות ב־BID · " + track.measured +
+        " מדידות · " + track.crosses + " פערי מחיר חיוביים · " + track.episodes + " התחלות רצפים · " + track.profitable + " רווחיות · " + track.missing +
+        " חסרות · החלונות עשויים לחפוף. מוצגות עד 120 מדידות אחרונות.";
+      if (!opportunities.hidden) {
+        oppBody.replaceChildren();
+        for (const r of (profitableOnly.checked ? track.positive : track.recent)) cells(oppBody,[r.name,((r.from-firstMs)/1000).toFixed(1),
+          ((r.to-r.from)/1000).toFixed(1),price(r.ask),price(r.bid),r.units,money(r.netNis)]);
+      }
+      compBody.replaceChildren();
+      for (const [name, summary] of [[sessionData.profile,state], ["שתי עליות BID",sessionData.baseline.snapshot()]]) {
+        cells(compBody,[name,summary.closed,summary.wins,money(summary.realizedNis),money(summary.netPerMinute),
+          summary.unresolved ? "פער בנתונים" : summary.position?.name ?? "אין",money(summary.openNetNis)]);
+      }
       body.replaceChildren();
       for (const event of journal.slice(-100).reverse()) {
         const row = add(body, "tr");
         const columns = [((event.timeMs - firstMs) / 1000).toFixed(1), kinds[event.type],
           event.name, event.units, money(event.priceNis ?? event.limitNis ?? event.indicativeBidNis),
-          money(event.netNis), reasons[event.reason] ?? (event.type === "buy-signal" ? "BID עולה ומרווח צר" : "—")];
+          money(event.netNis), reasons[event.reason] ?? event.reason ?? "—"];
         columns.forEach((value, index) => add(row, "td", String(value ?? "—"),
           index === 5 && event.netNis ? (event.netNis > 0 ? "positive" : "negative") : ""));
       }
@@ -1137,9 +1465,12 @@
         let first = null;
         for (const batch of Engine.readRecording(data)) {
           nextEngine.ingest(batch);
+          session.baseline.ingest(batch);
+
           first ??= batch.timeMs;
         }
         if (first === null) throw new Error("הקובץ אינו מכיל רצף דגימות");
+        lastReplay = {data, label};
         applySession(session, nextEngine, first);
         const summary = nextEngine.snapshot();
         const outcome = summary.unresolved ? "פוזיציה נשארה ללא תמחור בגלל פער." :
@@ -1187,6 +1518,8 @@
           names ??= new Map(instance.getUniverse().catalog.map(item => [item.securityId, item.name]));
           const batch = Engine.fromExperiment005Cycle(cycle, names);
           nextEngine.ingest(batch);
+          session.baseline.ingest(batch);
+
           if (!capture.length) firstMs = batch.timeMs;
           capture.push(batch);
           if (capture.length > RECORDING_WINDOW) capture.shift();
@@ -1199,6 +1532,7 @@
         sourceError = null;
         capture = [];
         collector = instance;
+        lastReplay = null;
         applySession(session, nextEngine, 0);
         status("לאומי · טוען רשימת מניות…");
         render();
@@ -1224,6 +1558,16 @@
       } finally { stopping = false; syncButtons(); }
     }
 
+    profile.addEventListener("change", async () => {
+      showPolicy();
+      if (collector) {
+        profile.disabled = true;
+        try { if (await stopLive()) void startLive(); }
+        finally { profile.disabled = false; }
+      } else if (lastReplay) runReplay(lastReplay.data, lastReplay.label);
+    });
+    horizon.addEventListener("change", () => { if (lastReplay) runReplay(lastReplay.data, lastReplay.label); });
+
     function download(name, data) {
       const url = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: "application/json"}));
       const anchor = document.createElement("a");
@@ -1248,7 +1592,7 @@
     return activePanel;
   }
 
-  root.MarketFlowV3 = Object.freeze({mount});
+  root.MarketFlowV3 = Object.freeze({mount, version});
   mount();
 })(globalThis);
 })();

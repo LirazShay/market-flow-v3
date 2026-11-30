@@ -3,12 +3,17 @@
 
   const Engine = root.MarketFlowV3Engine;
   if (!Engine) throw new Error("יש לטעון קודם את engine.js");
+  const version = "v3-wave-1";
+  if (root.MarketFlowV3 && root.MarketFlowV3.version !== version) {
+    root.alert("גרסה קודמת של Market Flow פתוחה. רענן את הטאב והרץ שוב את הסקריפט החדש.");
+    return;
+  }
   if (root.MarketFlowV3) {
     root.MarketFlowV3.mount();
     return;
   }
 
-  const reasons = {target: "יעד רווח", stop: "סף הפסד", timeout: "זמן החזקה", expired: "תוקף הפקודה", gap: "פער בנתונים"};
+  const reasons = {cash: "תקציב זמין אינו מספיק", reversal: "שני צדי הספר נחלשו", target: "יעד רווח", stop: "סף הפסד", timeout: "זמן החזקה", expired: "תוקף הפקודה", gap: "פער בנתונים"};
   const kinds = {"buy-signal": "החלטת קנייה", "buy-filled": "קנייה מדומה", "buy-cancelled": "קנייה בוטלה",
     "sell-signal": "החלטת מכירה", "sell-filled": "מכירה מדומה", unresolved: "פוזיציה לא מתומחרת"};
   const number = new Intl.NumberFormat("he-IL", {maximumFractionDigits: 2, minimumFractionDigits: 2});
@@ -29,7 +34,7 @@
     h2 {font-size:19px; margin-bottom:12px}
     .settings,.actions {margin-bottom:14px}
     label {display:grid; gap:4px; color:#c1d3dd; font-size:13px}
-    input[type=number],button {font:inherit; background:#172731; color:#eef4f7; padding:8px 12px;
+    input,select,button {font:inherit; background:#172731; color:#eef4f7; padding:8px 12px;
       border:1px solid #39515e; border-radius:6px}
     input[type=number] {width:112px}
     button {cursor:pointer; font-weight:600}
@@ -48,6 +53,15 @@
     th {background:#172731; color:#d4e4ea}
     tbody tr:last-child td {border-bottom:0}
     .empty {padding:14px; color:#c5d6df}
+    [hidden] {display:none!important}
+    nav {display:flex; flex-wrap:wrap; gap:6px; border-bottom:1px solid #39515e; padding:8px 0; margin-bottom:12px}
+    nav [aria-pressed=true] {background:#a9ebcc; color:#102923}
+    .booktools {display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0}
+    .detail {background:#1c303b; border-inline-start:3px solid #a9ebcc; padding:10px 14px; margin:12px 0}
+    .table {max-height:54vh} th {position:sticky; top:0} td {padding:6px 10px}
+    .leader {font-size:clamp(18px,2.5vw,27px); color:#c0efda; margin:18px 0}
+    tr[data-picked=true] {background:#203a40}
+    tr[data-ready=true] td:first-child {color:#a9ebcc; font-weight:bold}
     .positive {color:#a9ebcc} .negative {color:#ffbca6}
   `;
 
@@ -80,12 +94,17 @@
     const isLeumi = root.location.origin === "https://hb2.bankleumi.co.il";
     if (isLeumi) button(header, "סגור", close);
     const settings = add(main, "div", null, "settings");
+    const profile = add(add(settings, "label", "פרופיל דירוג"), "select");
+    for (const [key, spec] of Object.entries(Engine.PROFILES)) add(profile, "option", spec.label).value = key;
+    profile.value = "balanced";
     const budget = input(settings, "תקציב (₪)", 5000, 1, 100000000);
     const target = input(settings, "יעד נטו לעסקה (₪)", 1, 0.01, 100000000);
     const loss = input(settings, "סף הפסד (₪)", 20, 0.01, 100000000);
     const hold = input(settings, "החזקה מרבית (שניות)", 60, 1, 3600);
-    const delay = input(settings, "השהיית ביצוע (מ״ש)", 1000, 1, 30000);
-    const fields = [budget, target, loss, hold, delay];
+    const delay = input(settings, "השהיית ביצוע (מ״ש)", 0, 1, 30000);
+    delay.min = 0;
+    const horizon = input(settings, "חלון ASK→BID (שניות)", 60, 1, 300);
+    const fields = [budget, target, loss, hold, delay, horizon];
     add(main, "p", "עמלה לכל צד 0.07%, מינימום 3 ₪. התוצאות אחרי עמלות ולפני מס.", "notice");
     const actions = add(main, "div", null, "actions");
     const demo = button(actions, "הרץ דוגמה", () => runReplay(Engine.demoBatches(), "דוגמה סינתטית"), "primary");
@@ -99,28 +118,84 @@
     const stop = isLeumi ? button(actions, "עצור קליטה", stopLive) : null;
     const save = isLeumi ? button(actions, "ייצא דגימות", saveCapture) : null;
     const exportJournal = button(actions, "ייצא יומן", () => download("market-flow-v3-journal.json", {
-      source, settings: engine.settings, summary: engine.snapshot(), events: journal
+      source, profile: sessionData.profile, settings: engine.settings, summary: engine.snapshot(), events: journal,
+      baseline: sessionData.baseline.snapshot(), opportunities: sessionData.tracker.snapshot()
     }));
     const notice = add(main, "p", "בחר הקלטה או הרץ את הדוגמה.", "notice");
     notice.setAttribute("role", "status");
+    const policy = add(main, "p", null, "detail");
+    profile.title = "החלפת פרופיל מתחילה הרצה חדשה";
+    function showPolicy() {
+      const spec = Engine.PROFILES[profile.value];
+      policy.textContent = spec.label + " · חלון דירוג " + spec.lookbackMs/1000 + " שניות · לפחות " +
+        spec.bidRises + " עליות BID · עליית BID מזערית " + spec.minRiseBps/100 + "% · מרווח מרבי " +
+        spec.maxSpreadBps/100 + "% · מינימום " + spec.minWins + " חזרות לאישור היסטורי. " + (profile.value === "patient" ? "נדרש אישור היסטורי." : "גם גל חדש וחזק יכול להיכנס.");
+    }
+    showPolicy();
     const metrics = add(main, "div", null, "metrics");
     const values = ["רווח ממומש", "נטו לדקת הקלטה", "עסקאות שנסגרו", "דגימות", "ציטוטים תקינים", "פוזיציה"].map(label => {
       const item = add(metrics, "div", null, "metric");
       add(item, "span", label);
       return add(item, "b", "—");
     });
-    add(main, "h2", "יומן החלטות וביצועים");
-    const table = add(add(main, "div", null, "table"), "table");
+    const nav = add(main, "nav");
+    const market = add(main, "section"), log = add(main, "section"), opportunities = add(main, "section");
+    const compare = add(main, "section");
+    const panes = [market, log, opportunities, compare];
+    const tabs = ["מניות ודירוג", "יומן עסקאות", "מעקב ASK → BID", "השוואת מנועים"].map((label, i) =>
+      button(nav, label, () => { selectTab(i); render(); }));
+    function selectTab(index) {
+      panes.forEach((pane, i) => { pane.hidden = i !== index; tabs[i].setAttribute("aria-pressed", String(i === index)); });
+    }
+    selectTab(0);
+    function dataTable(parent, cols) {
+      const t = add(add(parent, "div", null, "table"), "table");
+      const h = add(add(t, "thead"), "tr");
+      for (const label of cols) add(h, "th", label).scope = "col";
+      return add(t, "tbody");
+    }
+    function cells(parent, data) {
+      const row = add(parent, "tr");
+      for (const value of data) add(row, "td", String(value ?? "—"));
+      return row;
+    }
+    const leader = add(market, "h2", "ממתין לדירוג מניות", "leader");
+    const bookTools = add(market, "div", null, "booktools");
+    const query = add(bookTools, "input");
+    query.type = "search"; query.placeholder = "חיפוש שם או מספר נייר"; query.setAttribute("aria-label", query.placeholder);
+    query.value = "";
+    let page = 0, selectedId = null, lastReplay = null;
+    query.addEventListener("input", () => { page = 0; render(); });
+    const prev = button(bookTools, "הקודם", () => { page--; render(); });
+    const next = button(bookTools, "הבא", () => { page++; render(); });
+    const pageInfo = add(bookTools, "span", "ממתין לציטוטים");
+    const detail = add(market, "p", "בחר מניה בטבלה כדי לראות את חישוב הדירוג שלה.", "detail");
+    const bookBody = dataTable(market, ["דירוג", "מניה / מספר", "LAST ₪", "BID ₪", "כמות BID", "ASK ₪", "כמות ASK",
+      "מרווח %", "חזרות רווחיות / נמדדות", "ציון משולב (₪)", "הסבר"]);
+    const oppInfo = add(opportunities, "p", null, "notice");
+    const profitableOnly = add(add(opportunities, "label", "הצג רק תחילת רצף רווחי"), "input");
+    profitableOnly.type = "checkbox";
+    profitableOnly.checked = true;
+    profitableOnly.addEventListener("change", render);
+    const oppBody = dataTable(opportunities, ["מניה", "התחלה בשניות", "משך בשניות", "ASK כניסה ₪",
+      "BID יציאה ₪", "יחידות", "רווח אחרי עמלות ₪"]);
+    add(compare, "p", "שתי השיטות מקבלות אותם ציטוטים, תקציב, עמלות והשהיה. קו הבסיס נכנס לפי שתי עליות BID רצופות. העמודה הפתוחה מציגה אומדן לפי BID.", "notice");
+    const compBody = dataTable(compare, ["שיטה","עסקאות סגורות","רווחיות","נטו ממומש","נטו לדקה","פוזיציה בסוף","נטו פתוח"]);
+    const price = value => Number.isFinite(value) ? value.toLocaleString("he-IL", {maximumFractionDigits: 5}) : "—";
+    const pct = value => Number.isFinite(value) ? (value/100).toFixed(3) : "—";
+
+    add(log, "h2", "יומן החלטות וביצועים");
+    const table = add(add(log, "div", null, "table"), "table");
     const headings = add(add(table, "thead"), "tr");
     for (const name of ["שניות מתחילת הרצף", "פעולה", "מניה", "יחידות", "שער (₪)", "רווח נטו", "סיבה"]) {
       const cell = add(headings, "th", name);
       cell.scope = "col";
     }
     const body = add(table, "tbody");
-    const empty = add(main, "p", "הפעולות יופיעו כאן במהלך ההרצה.", "empty");
+    const empty = add(log, "p", "הפעולות יופיעו כאן במהלך ההרצה.", "empty");
     let engine = null, journal = [], capture = [], source = null, firstMs = 0;
     let collector = null, reading = false, stopping = false, active = true, repaint = null;
-    let sourceError = null;
+    let sourceError = null, sessionData = null;
 
     function status(message, error = false) {
       notice.textContent = message;
@@ -130,6 +205,7 @@
     function syncButtons() {
       const busy = reading || !!collector || stopping;
       for (const control of [demo, choose, ...fields]) control.disabled = busy;
+      profile.disabled = reading || stopping;
       exportJournal.disabled = !engine?.snapshot().count;
       if (start) {
         start.disabled = busy;
@@ -140,12 +216,18 @@
 
     function createSession(label) {
       for (const field of fields) if (!field.reportValidity()) throw new Error("יש לתקן את ערכי ההגדרות");
-      return {label, events: [], options: {budgetNis: budget.valueAsNumber, targetNis: target.valueAsNumber,
-        maxLossNis: loss.valueAsNumber, holdMs: hold.valueAsNumber * 1000, latencyMs: delay.valueAsNumber,
-        buyTimeoutMs: Math.max(4000, delay.valueAsNumber + 3000)}};
+      const common = {budgetNis: budget.valueAsNumber, targetNis: target.valueAsNumber,
+        maxLossNis: loss.valueAsNumber, holdMs: hold.valueAsNumber * 1000, latencyMs: delay.valueAsNumber, horizonSec: horizon.valueAsNumber,
+        buyTimeoutMs: Math.max(4000, delay.valueAsNumber + 3000)};
+      const spec = Engine.PROFILES[profile.value];
+      return {label, profile: spec.label, events: [], options: {...common, ...spec},
+        baseline: Engine.createEngine(common, undefined, "baseline"),
+        tracker: null};
     }
 
     function applySession(session, nextEngine, nextFirstMs) {
+      page = 0; selectedId = null; sessionData = session;
+      session.tracker = nextEngine.tracker;
       source = session.label;
       journal = session.events;
       engine = nextEngine;
@@ -161,12 +243,55 @@
       const display = [money(state.realizedNis), money(state.netPerMinute),
         state.closed + " · " + state.wins + " רווחיות", state.count, state.quoteCount, position];
       display.forEach((value, index) => { values[index].textContent = String(value); });
+      const rows = engine.marketRows();
+      const top = rows[0];
+      leader.textContent = !top ? "ממתין לדירוג מניות" : top.eligible ?
+        "מובילה לכניסה · " + top.name + " · " + top.reason :
+        "בראש המעקב · " + top.name + " · כרגע אין מועמדת שעומדת בתנאי הכניסה";
+      const search = query.value.trim().toLowerCase();
+      const matches = rows.map((r, i) => ({r, rank: i+1})).filter(({r}) => (r.name + " " + r.id).toLowerCase().includes(search));
+      const pages = Math.max(1, Math.ceil(matches.length/30));
+      page = Math.min(Math.max(0, page), pages-1);
+      prev.disabled = page === 0; next.disabled = page+1 >= pages;
+      pageInfo.textContent = matches.length + " מניות · עמוד " + (page+1) + " מתוך " + pages;
+      bookBody.replaceChildren();
+      for (const {r, rank} of matches.slice(page*30, page*30+30)) {
+        const line = add(bookBody, "tr");
+        line.dataset.ready = String(r.eligible);
+        line.dataset.picked = String(r.id === selectedId);
+        add(line, "td", String(rank));
+        button(add(line, "td"), r.name + " · " + r.id, () => { selectedId = r.id; render(); });
+        for (const v of [price(r.last),price(r.bid),r.bidSize,price(r.ask),r.askSize,pct(r.spreadBps),r.cases == null ? "—" : r.wins + " / " + r.cases,money(r.score),r.reason]) add(line, "td", String(v ?? "—"));
+      }
+      const focus = rows.find(r => r.id === selectedId) ?? rows[0];
+      if (focus) {
+        const result = sessionData.tracker.forStock(focus.id);
+        const execution = state.unresolved ? "המסחר מושהה בגלל פער" : state.pending ? "הוראה ממתינה" :
+          state.position ? "פוזיציה פתוחה" : "פנוי לכניסה";
+        detail.textContent = [focus.name + " · " + focus.reason, "שינוי BID " + pct(focus.riseBps) + "% / ASK " + pct(focus.askBps) + "%",
+          "יעילות כיוון " + (Number.isFinite(focus.efficiency) ? Math.round(100*focus.efficiency)+"%" : "—"), "כמות להדמיה " + (focus.units ?? "—"), "BID הדרוש ליעד ₪ " + price(focus.targetBid),
+          focus.pattern ?? "", "ממוצע היסטורי " + money(focus.meanNet), "תרחיש גל לאחר עמלות " + money(focus.waveNet), "ציון משולב " + money(focus.score), execution, "מדידת ASK→BID אחרונה " + money(result?.netNis)].join("  |  ");
+      } else detail.textContent = "ממתין לציטוטים";
+      const track = sessionData.tracker.snapshot();
+      oppInfo.textContent = "קנייה ב־ASK ומכירה כעבור " + track.seconds + " שניות ב־BID · " + track.measured +
+        " מדידות · " + track.crosses + " פערי מחיר חיוביים · " + track.episodes + " התחלות רצפים · " + track.profitable + " רווחיות · " + track.missing +
+        " חסרות · החלונות עשויים לחפוף. מוצגות עד 120 מדידות אחרונות.";
+      if (!opportunities.hidden) {
+        oppBody.replaceChildren();
+        for (const r of (profitableOnly.checked ? track.positive : track.recent)) cells(oppBody,[r.name,((r.from-firstMs)/1000).toFixed(1),
+          ((r.to-r.from)/1000).toFixed(1),price(r.ask),price(r.bid),r.units,money(r.netNis)]);
+      }
+      compBody.replaceChildren();
+      for (const [name, summary] of [[sessionData.profile,state], ["שתי עליות BID",sessionData.baseline.snapshot()]]) {
+        cells(compBody,[name,summary.closed,summary.wins,money(summary.realizedNis),money(summary.netPerMinute),
+          summary.unresolved ? "פער בנתונים" : summary.position?.name ?? "אין",money(summary.openNetNis)]);
+      }
       body.replaceChildren();
       for (const event of journal.slice(-100).reverse()) {
         const row = add(body, "tr");
         const columns = [((event.timeMs - firstMs) / 1000).toFixed(1), kinds[event.type],
           event.name, event.units, money(event.priceNis ?? event.limitNis ?? event.indicativeBidNis),
-          money(event.netNis), reasons[event.reason] ?? (event.type === "buy-signal" ? "BID עולה ומרווח צר" : "—")];
+          money(event.netNis), reasons[event.reason] ?? event.reason ?? "—"];
         columns.forEach((value, index) => add(row, "td", String(value ?? "—"),
           index === 5 && event.netNis ? (event.netNis > 0 ? "positive" : "negative") : ""));
       }
@@ -181,9 +306,12 @@
         let first = null;
         for (const batch of Engine.readRecording(data)) {
           nextEngine.ingest(batch);
+          session.baseline.ingest(batch);
+
           first ??= batch.timeMs;
         }
         if (first === null) throw new Error("הקובץ אינו מכיל רצף דגימות");
+        lastReplay = {data, label};
         applySession(session, nextEngine, first);
         const summary = nextEngine.snapshot();
         const outcome = summary.unresolved ? "פוזיציה נשארה ללא תמחור בגלל פער." :
@@ -231,6 +359,8 @@
           names ??= new Map(instance.getUniverse().catalog.map(item => [item.securityId, item.name]));
           const batch = Engine.fromExperiment005Cycle(cycle, names);
           nextEngine.ingest(batch);
+          session.baseline.ingest(batch);
+
           if (!capture.length) firstMs = batch.timeMs;
           capture.push(batch);
           if (capture.length > RECORDING_WINDOW) capture.shift();
@@ -243,6 +373,7 @@
         sourceError = null;
         capture = [];
         collector = instance;
+        lastReplay = null;
         applySession(session, nextEngine, 0);
         status("לאומי · טוען רשימת מניות…");
         render();
@@ -268,6 +399,16 @@
       } finally { stopping = false; syncButtons(); }
     }
 
+    profile.addEventListener("change", async () => {
+      showPolicy();
+      if (collector) {
+        profile.disabled = true;
+        try { if (await stopLive()) void startLive(); }
+        finally { profile.disabled = false; }
+      } else if (lastReplay) runReplay(lastReplay.data, lastReplay.label);
+    });
+    horizon.addEventListener("change", () => { if (lastReplay) runReplay(lastReplay.data, lastReplay.label); });
+
     function download(name, data) {
       const url = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: "application/json"}));
       const anchor = document.createElement("a");
@@ -292,6 +433,6 @@
     return activePanel;
   }
 
-  root.MarketFlowV3 = Object.freeze({mount});
+  root.MarketFlowV3 = Object.freeze({mount, version});
   mount();
 })(globalThis);
