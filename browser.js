@@ -3,7 +3,10 @@
 
   const Engine = root.MarketFlowV3Engine;
   if (!Engine) throw new Error("יש לטעון קודם את engine.js");
-  if (root.MarketFlowV3) return;
+  if (root.MarketFlowV3) {
+    root.MarketFlowV3.mount();
+    return;
+  }
 
   const reasons = {target: "יעד רווח", stop: "סף הפסד", timeout: "זמן החזקה", expired: "תוקף הפקודה", gap: "פער בנתונים"};
   const kinds = {"buy-signal": "החלטת קנייה", "buy-filled": "קנייה מדומה", "buy-cancelled": "קנייה בוטלה",
@@ -213,12 +216,12 @@
     async function startLive() {
       if (!isLeumi || collector || stopping || reading) return;
       try {
-        const adapter = root.MarketFlow005SourceAdapter;
-        if (!root.MarketFlow005SourceCore || typeof adapter?.createAdapter !== "function") {
-          throw new Error("טען קודם את Source Core ואת Source Adapter של ניסוי 005.");
+        const adapter = root.MarketFlowV3LeumiAdapter ?? root.MarketFlow005SourceAdapter;
+        if (typeof adapter?.createAdapter !== "function") {
+          throw new Error("הרץ את הקובץ המלא market-flow-v3.js.");
         }
         if (root[adapter.SINGLETON_KEY] || root.MarketFlow005Bundle) {
-          throw new Error("פתח טאב נקי של לאומי וטען בו את שני מודולי המקור בלבד.");
+          throw new Error("ניסוי 005 כבר נטען בטאב. פתח טאב נקי של לאומי והרץ בו את market-flow-v3.js.");
         }
         const session = createSession("נתוני לאומי · ביצוע מדומה");
         const nextEngine = Engine.createEngine(session.options, event => session.events.push(event));
