@@ -55,3 +55,11 @@
 `node --test engine.test.cjs`
 
 בנייה חוזרת מקובצי המקור שבמאגר: `node build.cjs`. בדיקת התאמה לקובץ המצורף: `node build.cjs --check`.
+
+## בדיקת מנוע הדירוג על נתוני דמה
+
+בתיקיית [examples/synthetic](./examples/synthetic) מצורפות שלוש הקלטות. כל הקלטה מכילה חמש מניות דמה ו־300 סבבים במרווח של שנייה. בחר **פתח הקלטת JSON** וטען את [rotating.json](./examples/synthetic/rotating.json) לגל שעובר בין מניות, [range.json](./examples/synthetic/range.json) לדשדוש או [reversal.json](./examples/synthetic/reversal.json) לעליות שמתהפכות.
+
+שלושת הפרופילים ואות הייחוס הורצו בנפרד על כל הקלטה, בהשהיות של אפס ושל שנייה. [results.json](./examples/synthetic/results.json) כולל רווח ממומש, אומדן לפוזיציה הפתוחה לפי ה־BID האחרון ועמלת מכירה, ונטו כולל. לכל פרופיל נבדקה גם המניה המובילה בחלונות נפרדים של 60 שניות מול החציון של המניות שניתן היה לתמחר באותם זמנים. מספר החלונות מאפשר לקרוא את ההשוואה בהקשר שלה.
+
+לשחזור הקבצים והתוצאות הרץ `node examples/synthetic/run.cjs`. לאימות שחזור מדויק הרץ `node examples/synthetic/run.cjs --check`.
