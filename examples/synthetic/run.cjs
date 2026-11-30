@@ -59,7 +59,7 @@ function generate(scenario) {
 }
 
 function run(recording, profile, latencyMs) {
-  const mode = profile === "baseline" ? "baseline" : "book";
+  const mode = profile === "baseline" ? "baseline" : "wave";
   const overrides = mode === "baseline" ? {} : PROFILES[profile];
   let fees = 0, buys = 0;
   const engine = createEngine({...overrides, latencyMs}, event => {
@@ -68,26 +68,26 @@ function run(recording, profile, latencyMs) {
   }, mode);
 
   // Freeze the current leader before its outcome is known. Compare it with the
-  // median stock at the same entry and exit times, using identical fees and size rules.
+  // median stock at the same entry and exit times, using LAST-to-LAST returns.
   let pending = null;
   const pairs = [];
   for (const batch of recording.batches) {
     engine.ingest(batch);
     if (mode === "baseline") continue;
-    if (pending && batch.timeMs >= pending.from + DEFAULTS.horizonSec * 1000) {
-      const results = batch.quotes.map(q => engine.tracker.forStock(q.id))
-        .filter(r => r?.from === pending.from && r.to === batch.timeMs);
+    if (pending && batch.timeMs >= pending.from + 60000) {
+      const results = batch.quotes.filter(q => q.last > 0 && pending.prices.get(q.id) > 0)
+        .map(q => ({id: q.id, change: q.last / pending.prices.get(q.id) - 1}));
       const leader = results.find(r => r.id === pending.id);
       if (leader && results.length >= 2) {
-        const sorted = results.map(r => r.netNis).sort((a, b) => a - b);
+        const sorted = results.map(r => r.change).sort((a, b) => a - b);
         const median = (sorted[Math.floor((sorted.length-1)/2)] + sorted[Math.floor(sorted.length/2)]) / 2;
-        pairs.push(leader.netNis - median);
+        pairs.push(leader.change - median);
       }
       pending = null;
     }
-    if (!pending && batch.timeMs + DEFAULTS.horizonSec * 1000 <= recording.batches.at(-1).timeMs) {
+    if (!pending && batch.timeMs + 60000 <= recording.batches.at(-1).timeMs) {
       const top = engine.marketRows()[0];
-      if (top?.eligible) pending = {from: batch.timeMs, id: top.id};
+      if (top?.eligible) pending = {from: batch.timeMs, id: top.id, prices: new Map(batch.quotes.map(q => [q.id,q.last]))};
     }
   }
   const s = engine.snapshot();
@@ -96,8 +96,7 @@ function run(recording, profile, latencyMs) {
   return {buys, closed: s.closed, wins: s.wins, feesNis: round(fees), realizedNis: round(s.realizedNis),
     openUnits: s.position?.units ?? 0, openNetNis: s.openNetNis === null ? null : round(s.openNetNis),
     netIncludingOpenNis: valued ? round(s.realizedNis + (s.openNetNis ?? 0)) : null,
-    comparedWindows: pairs.length, aboveMedian: pairs.filter(x => x > 0).length,
-    profitableEpisodes: engine.tracker?.snapshot().episodes ?? null};
+    comparedWindows: pairs.length, aboveMedian: pairs.filter(x => x > 0).length};
 }
 
 function output(file, data) {
