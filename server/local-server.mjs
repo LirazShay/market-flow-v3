@@ -3,12 +3,15 @@ import { readFile } from "node:fs/promises";
 import { WebSocketServer } from "ws";
 import { marketFields, allowUpgrade, handleBatch } from "./protocol.mjs";
 import { parsePage } from "./dashboard-core.mjs";
+import {createIngressGate} from "./ingress-gate.mjs";
 
 const HOST = "127.0.0.1", PORT = 8765, MAX_BYTES = 4 * 1024 * 1024;
 const staticFiles = new Set(["contract.mjs","collector.mjs","synthetic-source.mjs","websocket-sender.mjs","synthetic-client.mjs"]);
 
 export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
-  let lastError=null, readBusy=false;
+  let lastError=null, readBusy=false, closing=false, closePromise;
+  const gate=createIngressGate();
+  const connected=()=>[...wss.clients].filter(ws=>ws.readyState===1).length;
   const emit = event => {
     if(["ingest-error","socket-error","rejected"].includes(event.type))lastError={at:new Date().toISOString(),type:event.type,code:event.code??null,reason:event.reason??null};
     try { onEvent(event); } catch {}
@@ -17,10 +20,11 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
     res.setHeader("Cache-Control","no-store");
     res.setHeader("X-Content-Type-Options","nosniff");
     if(req.headers.host!==HOST+":"+PORT){res.writeHead(403).end();return;}
+    if(closing){res.writeHead(503).end("Server closing");return;}
     if(req.method!=="GET"){res.writeHead(405).end();return;}
     if(req.url==="/health"){
       res.setHeader("Content-Type","application/json");
-      res.end(JSON.stringify({service:"market-flow-v3",sourceKind:"synthetic",storageConfigured:typeof persist==="function",connected:wss.clients.size}));
+      res.end(JSON.stringify({service:"market-flow-v3",sourceKind:"synthetic",storageConfigured:typeof persist==="function",connected:connected()}));
       return;
     }
 
@@ -35,7 +39,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       try{
         const result=await dashboard(page);
         res.setHeader("Content-Type","application/json; charset=utf-8");
-        res.end(JSON.stringify({...result,connected:wss.clients.size,lastError,readAt:new Date().toISOString()}));
+        res.end(JSON.stringify({...result,connected:connected(),lastError,readAt:new Date().toISOString()}));
       }catch{res.writeHead(503).end("Database read failed");}
       finally{readBusy=false;}
       return;
@@ -61,7 +65,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
   });
   const wss=new WebSocketServer({noServer:true,maxPayload:MAX_BYTES,perMessageDeflate:false});
   server.on("upgrade",(req,socket,head)=>{
-    if(!allowUpgrade({host:req.headers.host,origin:req.headers.origin,path:req.url})||req.socket.remoteAddress!==HOST||wss.clients.size>=1){
+    if(closing||!allowUpgrade({host:req.headers.host,origin:req.headers.origin,path:req.url})||req.socket.remoteAddress!==HOST||wss.clients.size>=1){
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");return;
     }
     wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws));
@@ -72,15 +76,14 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
     ws.on("error",()=>emit({type:"socket-error"}));
     ws.on("close",()=>emit({type:"disconnected"}));
     ws.on("message",async (data,isBinary)=>{
-      if(busy){ws.close(1008,"One outstanding batch only");return;}
-      if(isBinary){ws.close(1003,"Text JSON only");return;}
+      if(busy){emit({type:"ingest-error",code:1008,reason:"One outstanding batch only"});ws.close(1008,"One outstanding batch only");return;}
+      if(isBinary){emit({type:"ingest-error",code:1003,reason:"Text JSON only"});ws.close(1003,"Text JSON only");return;}
       busy=true;
       const receivedAt=new Date().toISOString();
       try{
-        const result=await handleBatch(data.toString("utf8"),{marketFields,persist,maxBytes:MAX_BYTES,receivedAt});
-        if(ws.readyState!==1)return;
-        if(result.close){emit({type:"ingest-error",code:result.close,reason:result.reason});ws.close(result.close,result.reason);}
-        else {ws.send(JSON.stringify(result.reply));emit({type:result.reply.type,batchId:result.reply.batchId,code:result.reply.code});}
+        const result=await gate.run(()=>handleBatch(data.toString("utf8"),{marketFields,persist,maxBytes:MAX_BYTES,receivedAt}));
+        if(result.close){emit({type:"ingest-error",code:result.close,reason:result.reason});if(ws.readyState===1)ws.close(result.close,result.reason);}
+        else {emit({type:result.reply.type,batchId:result.reply.batchId,code:result.reply.code});if(ws.readyState===1)ws.send(JSON.stringify(result.reply));}
       }catch{emit({type:"ingest-error",code:1011});if(ws.readyState===1)ws.close(1011,"Internal failure");}
       finally{busy=false;}
     });
@@ -88,6 +91,10 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
   return {
     server,wss,
     listen(){return new Promise((resolve,reject)=>{server.once("error",reject);server.listen(PORT,HOST,()=>{server.removeListener("error",reject);resolve(server.address());});});},
-    async close(){for(const ws of wss.clients)ws.terminate();await new Promise(resolve=>wss.close(resolve));await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+    close(){
+      if(!closePromise){closing=true;const drain=gate.drain();for(const ws of wss.clients)ws.terminate();
+        closePromise=Promise.all([drain,new Promise(resolve=>wss.close(resolve)),new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))]);}
+      return closePromise;
+    }
   };
 }

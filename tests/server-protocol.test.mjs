@@ -6,7 +6,7 @@ async function runTests({validateBatch,handleBatch,allowUpgrade,marketFields}){
   function batch(n=3){
     const records=Array.from({length:n},(_,i)=>{
       const securityId="SYN-"+String(i+1).padStart(4,"0");
-      return {securityId,securityName:"Synthetic "+(i+1),measurementId:JSON.stringify(["batch-1",securityId]),measuredAt:t,market:{...Object.fromEntries(marketFields.map(k=>[k,null])),Key:securityId,DailyDealsQuantity:0,LastDealTimeOnly:"",SyntheticExtra:42},sourceTimes:{LastDealTimeOnly:""}};
+      return {securityId,securityName:"Synthetic "+(i+1),measurementId:JSON.stringify(["batch-1",securityId]),measuredAt:t,market:{...Object.fromEntries(marketFields.map(k=>[k,null])),Key:securityId,DailyDealsQuantity:0,LastDealTimeOnly:"",SyntheticExtra:42},sourceTimes:{LastKnownRateDate:null,trade_time:null,LastDealTimeOnly:""}};
     });
     return {type:"batch",version:1,sourceKind:"synthetic",batchId:"batch-1",collectedAt:t,expectedCount:n,receivedCount:n,missingIds:[],complete:true,records};
   }

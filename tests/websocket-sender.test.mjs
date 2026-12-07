@@ -21,7 +21,7 @@ function testSender(createWebSocketSender) {
     function fire(ms){const item=[...timers].find(([,v])=>v.ms===ms);if(!item)throw Error("missing timer "+ms);timers.delete(item[0]);item[1].fn();}
     return {transport,sockets,events,timers,fire};
   }
-  function batch(id,value=0){return {version:1,sourceKind:"synthetic",batchId:id,receivedCount:1,records:[{market:{value}}]};}
+  function batch(id,value=0){const securityId="SYN-0001",t="2026-01-01T10:00:01.000Z";return {version:1,sourceKind:"synthetic",batchId:id,collectedAt:t,expectedCount:1,receivedCount:1,missingIds:[],complete:true,records:[{measurementId:JSON.stringify([id,securityId]),securityId,measuredAt:t,market:{Key:securityId,SyntheticValue:value},sourceTimes:{}}]};}
   function ack(s,id,count=1,type="persisted"){s.emit("message",{data:JSON.stringify({version:1,type,batchId:id,persistedCount:count})});}
   const h=harness(), t=h.transport;
   throws(()=>t.enqueue(batch("stopped")),"stopped transport rejects new batch");
@@ -31,11 +31,11 @@ function testSender(createWebSocketSender) {
   t.enqueue(a);t.enqueue(b);
   check(t.enqueue(a).duplicate===true&&t.state().pendingBatches===2,"identical queued retry is deduplicated");
   throws(()=>t.enqueue(batch("a",8)),"conflicting batch identity rejected");
-  a.records[0].market.value=8;
+  a.records[0].market.SyntheticValue=8;
   check(h.sockets[0].sent.length===0,"no send until open");
   h.sockets[0].emit("open");
   const wire=h.sockets[0].sent[0];
-  check(JSON.parse(wire).records[0].market.value===0&&h.sockets[0].sent.length===1,"immutable FIFO head transmitted");
+  check(JSON.parse(wire).records[0].market.SyntheticValue===0&&h.sockets[0].sent.length===1,"immutable FIFO head transmitted");
   check(t.state().confirmedBatches===0&&t.state().awaiting,"send is not persistence");
   h.sockets[0].emit("close");
   check(!t.state().connected&&t.state().pendingBatches===2,"disconnect retains all unconfirmed batches");

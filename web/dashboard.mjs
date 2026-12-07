@@ -11,12 +11,11 @@ function controls(){
   $("start").disabled=!!client;$("count").disabled=!!client;
   $("stop").disabled=!client;
   $("resume").disabled=!client||client.state().running;
-  if(client){const s=client.state();put("queue","תור מקומי: "+s.pendingBatches+" | אישורים: "+s.confirmedBatches);}
+  if(client){const s=client.state();put("queue","תור מקומי: "+s.pendingBatches+" | אישורים: "+s.confirmedBatches+" | נדחו לפני שידור: "+s.droppedBatches);}
 }
 function onEvent(e){
   put("client-event",e.type+(e.reason?" — "+e.reason:"")+(e.message?" — "+e.message:""));
-  if(["error","overflow","rejected","disconnected","skipped"].includes(e.type))clientFailure="אירוע משדר אחרון: "+e.type+" "+(e.reason??e.message??"");
-  if(e.type==="rejected")client?.stop();
+  if(["error","invalid-batch","overflow","rejected","disconnected","skipped","cancelled"].includes(e.type))clientFailure="אירוע משדר אחרון: "+e.type+" "+(e.reason??e.message??"");
   errors();controls();
 }
 $("start").onclick=()=>{const count=Number($("count").value);if(!Number.isInteger(count)||count<1||count>10000){clientFailure="יש להזין מספר שלם בין 1 ל־10000";errors();return;}try{client=startSyntheticClient({count,onEvent});controls();}catch{clientFailure="הפעלת משדר נכשלה";errors();}};

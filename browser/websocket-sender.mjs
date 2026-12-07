@@ -1,151 +1,86 @@
-// Loopback-only transport for the synthetic collector.
-function createWebSocketSender({
-  socketFactory = url => new WebSocket(url),
-  onEvent = () => {},
-  schedule = (fn, ms) => setTimeout(fn, ms),
-  cancel = handle => clearTimeout(handle),
-  retryMs = 1000, timeoutMs = 5000,
-  maxBatches = 30, maxBytes = 32 * 1024 * 1024,
-  maxMessageBytes = 4 * 1024 * 1024
-} = {}) {
-  const url = "ws://127.0.0.1:8765/ingest";
-  for (const value of [retryMs, timeoutMs, maxBatches, maxBytes, maxMessageBytes]) {
-    if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("Invalid transport limit");
-  }
-  if (retryMs < 100 || maxMessageBytes > maxBytes) throw new TypeError("Invalid retry or size limit");
-  let running = false, socket = null, connected = false, awaiting = false;
-  let deadline = null, retry = null, pendingBytes = 0, confirmedBatches = 0, rejectedBatches = 0;
-  const queue = [];
-  function emit(event) {
-    // An observer must not interrupt the transport state machine.
-    try { onEvent(event); } catch { /* observer error is outside transport */ }
-  }
-  function state() {
-    return {running, connected, awaiting, pendingBatches:queue.length,
-      pendingBytes, confirmedBatches, rejectedBatches, headBatchId:queue[0]?.id ?? null};
-  }
-  function clearDeadline() {
-    if (deadline !== null) { cancel(deadline); deadline = null; }
-  }
-  function detach() {
-    clearDeadline();
-    const old = socket;
-    socket = null; connected = false; awaiting = false;
-    if (old) { try { old.close(); } catch {} }
-  }
-  function later(reason) {
-    detach();
-    emit({type:"disconnected", reason, ...state()});
-    if (running && retry === null) {
-      retry = schedule(() => { retry = null; connect(); }, retryMs);
-    }
-  }
-  function armDeadline(reason) {
-    clearDeadline();
-    deadline = schedule(() => { deadline = null; later(reason); }, timeoutMs);
-  }
-  function pump() {
-    if (!running || !connected || !socket || awaiting || !queue.length) return;
-    const head = queue[0];
-    awaiting = true;
-    armDeadline("persistence acknowledgement timeout");
-    try {
-      socket.send(head.wire);
-    } catch {
-      later("socket send failed");
-      return;
-    }
-    emit({type:"sent", batchId:head.id, ...state()});
-  }
-  function handleMessage(event) {
-    let reply;
-    try { if (typeof event.data !== "string") throw Error("not text"); reply = JSON.parse(event.data); }
-    catch { later("invalid acknowledgement"); return; }
-    const head = queue[0];
-    if (!awaiting || !head || !reply || reply.version !== 1 || reply.batchId !== head.id) {
-      later("unexpected acknowledgement"); return;
-    }
-    if (reply.type === "rejected") {
-      rejectedBatches++;
-      stop();
-      emit({type:"rejected", batchId:head.id, reason:"server rejected batch; retained for inspection", ...state()});
-      return;
-    }
-    if (reply.type !== "persisted" || !Number.isSafeInteger(reply.persistedCount) ||
-        reply.persistedCount !== head.count) {
-      later("invalid persistence acknowledgement"); return;
-    }
-    clearDeadline();
-    awaiting = false;
-    queue.shift();
-    pendingBytes -= head.bytes;
-    confirmedBatches++;
-    emit({type:"persisted", batchId:head.id, persistedCount:reply.persistedCount, ...state()});
-    pump();
-  }
-  function connect() {
-    if (!running || socket) return;
-    let candidate;
-    try {
-      candidate = socketFactory(url);
-      socket = candidate;
-      armDeadline("connection timeout");
-      candidate.addEventListener("open", () => {
-        if (socket !== candidate || !running) return;
-        clearDeadline(); connected = true;
-        emit({type:"connected", ...state()});
-        pump();
-      });
-      candidate.addEventListener("message", event => {
-        if (socket === candidate && running && connected) handleMessage(event);
-      });
-      candidate.addEventListener("close", () => {
-        if (socket === candidate) later("socket closed");
-      });
-      candidate.addEventListener("error", () => {
-        if (socket === candidate) later("socket error");
-      });
-    } catch {
-      later("socket creation failed");
-    }
-  }
-  function start() {
-    if (running) return;
-    running = true;
-    connect();
-  }
-  function stop() {
-    running = false;
-    if (retry !== null) { cancel(retry); retry = null; }
-    detach();
-    emit({type:"stopped", ...state()});
-  }
-  function enqueue(batch) {
-    if (!running) throw new Error("Transport is stopped");
-    if (!batch || batch.version !== 1 || batch.sourceKind !== "synthetic" ||
-        typeof batch.batchId !== "string" || !batch.batchId ||
-        !Array.isArray(batch.records) || batch.receivedCount !== batch.records.length) {
-      throw new TypeError("Expected a synthetic batch v1");
-    }
-    const wire = JSON.stringify({type:"batch", ...batch});
-    // Conservative UTF-8 upper bound, independent of browser TextEncoder availability.
-    const bytes = wire.length * 3;
-    const prior = queue.find(item => item.id === batch.batchId);
-    if (prior) {
-      if (prior.wire !== wire) throw new Error("Batch identifier collision");
-      return {queued:true, duplicate:true};
-    }
-    if (bytes > maxMessageBytes || queue.length >= maxBatches || pendingBytes + bytes > maxBytes) {
-      emit({type:"overflow", batchId:batch.batchId, reason:"queue or message limit exceeded", ...state()});
-      throw new Error("Transport queue full or batch too large; batch not accepted");
-    }
-    queue.push({id:batch.batchId, count:batch.receivedCount, wire, bytes});
-    pendingBytes += bytes;
-    emit({type:"queued", batchId:batch.batchId, ...state()});
-    pump();
-    return {queued:true, duplicate:false};
-  }
-  return {start, stop, enqueue, state};
+import {exact,validateBatch} from "./contract.mjs";
+
+function utf8Bytes(text){
+  let size=0;for(const ch of text){const cp=ch.codePointAt(0);size+=cp<=0x7f?1:cp<=0x7ff?2:cp<=0xffff?3:4;}return size;
 }
 
-export { createWebSocketSender };
+function createWebSocketSender({
+  socketFactory=url=>new WebSocket(url),onEvent=()=>{},
+  schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),
+  retryMs=1000,timeoutMs=5000,maxBatches=30,maxBytes=32*1024*1024,maxMessageBytes=4*1024*1024,
+  validate=validateBatch
+}={}){
+  const url="ws://127.0.0.1:8765/ingest";
+  for(const n of [retryMs,timeoutMs,maxBatches,maxBytes,maxMessageBytes])if(!Number.isSafeInteger(n)||n<1)throw TypeError("Invalid transport limit");
+  if(retryMs<100||retryMs>2147483647||timeoutMs>2147483647||maxMessageBytes>maxBytes||maxMessageBytes>4*1024*1024)throw TypeError("Invalid retry or size limit");
+  let running=false,socket=null,connected=false,awaiting=false,deadline=null,retry=null,pendingBytes=0,confirmedBatches=0,rejectedBatches=0,droppedBatches=0;
+  const queue=[];
+  function emit(e){try{onEvent(e);}catch{}}
+  function state(){return {running,connected,awaiting,pendingBatches:queue.length,pendingBytes,confirmedBatches,rejectedBatches,droppedBatches,headBatchId:queue[0]?.id??null};}
+  function clearDeadline(){if(deadline){cancel(deadline.id);deadline=null;}}
+  function clearRetry(){if(retry){cancel(retry.id);retry=null;}}
+  function detach(){clearDeadline();const old=socket;socket=null;connected=false;awaiting=false;if(old){try{old.close();}catch{}}}
+  function later(reason){
+    detach();emit({type:"disconnected",reason,...state()});
+    if(running&&!socket&&!retry){
+      const token={};retry=token;token.id=schedule(()=>{if(retry!==token)return;retry=null;connect();},retryMs);
+    }
+  }
+  function armDeadline(reason){
+    clearDeadline();const token={};deadline=token;
+    token.id=schedule(()=>{if(deadline!==token)return;deadline=null;later(reason);},timeoutMs);
+  }
+  function pump(){
+    if(!running||!connected||!socket||awaiting||!queue.length)return;
+    const head=queue[0];awaiting=true;armDeadline("persistence acknowledgement timeout");
+    try{socket.send(head.wire);}catch{later("socket send failed");return;}
+    emit({type:"sent",batchId:head.id,...state()});
+  }
+  function handleMessage(e){
+    let reply;
+    try{if(typeof e.data!=="string"||utf8Bytes(e.data)>4096)throw Error("Invalid reply");reply=JSON.parse(e.data);}catch{later("invalid acknowledgement");return;}
+    const head=queue[0];
+    if(!awaiting||!head||!reply||reply.version!==1||reply.batchId!==head.id){later("unexpected acknowledgement");return;}
+    if(reply.type==="rejected"){
+      rejectedBatches++;stop();
+      emit({type:"rejected",batchId:head.id,code:typeof reply.code==="string"&&/^[A-Z_]{1,64}$/.test(reply.code)?reply.code:"REJECTED",reason:"server rejected batch; retained for inspection",...state()});return;
+    }
+    if(reply.type!=="persisted"||!Number.isSafeInteger(reply.persistedCount)||reply.persistedCount!==head.count){later("invalid persistence acknowledgement");return;}
+    clearDeadline();awaiting=false;queue.shift();pendingBytes-=head.bytes;confirmedBatches++;
+    emit({type:"persisted",batchId:head.id,persistedCount:reply.persistedCount,...state()});pump();
+  }
+  function connect(){
+    if(!running||socket)return;
+    try{
+      const candidate=socketFactory(url);socket=candidate;armDeadline("connection timeout");
+      candidate.addEventListener("open",()=>{if(socket!==candidate||!running||connected)return;clearDeadline();connected=true;emit({type:"connected",...state()});pump();});
+      candidate.addEventListener("message",e=>{if(socket===candidate&&running&&connected)handleMessage(e);});
+      candidate.addEventListener("close",()=>{if(socket===candidate)later("socket closed");});
+      candidate.addEventListener("error",()=>{if(socket===candidate)later("socket error");});
+    }catch{later("socket creation failed");}
+  }
+  function start(){if(running)return;running=true;connect();}
+  function stop(){running=false;clearRetry();detach();emit({type:"stopped",...state()});}
+  function enqueue(batch){
+    if(!running)throw Error("Transport is stopped");
+    let wire,bytes;
+    try{
+      exact(batch,["version","sourceKind","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
+      const envelope={type:"batch",...batch};validate(envelope);
+      if(envelope.receivedCount===0)throw Error("Empty measurement batch");
+      wire=JSON.stringify(envelope);bytes=utf8Bytes(wire);
+    }catch(error){droppedBatches++;emit({type:"invalid-batch",reason:String(error?.message??error),...state()});throw error;}
+    const prior=queue.find(item=>item.id===batch.batchId);
+    if(prior){
+      if(prior.wire!==wire){droppedBatches++;emit({type:"invalid-batch",batchId:batch.batchId,reason:"Batch identifier collision",...state()});throw Error("Batch identifier collision");}
+      return {queued:true,duplicate:true};
+    }
+    if(bytes>maxMessageBytes||queue.length>=maxBatches||pendingBytes+bytes>maxBytes){
+      droppedBatches++;emit({type:"overflow",batchId:batch.batchId,reason:"queue or message limit exceeded",...state()});throw Error("Transport queue full or batch too large; batch not accepted");
+    }
+    queue.push({id:batch.batchId,count:batch.receivedCount,wire,bytes});pendingBytes+=bytes;
+    emit({type:"queued",batchId:batch.batchId,...state()});pump();return {queued:true,duplicate:false};
+  }
+  return {start,stop,enqueue,state};
+}
+export {utf8Bytes,createWebSocketSender};
