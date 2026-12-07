@@ -1,0 +1,16 @@
+{
+  "name": "market-flow-v3",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/start.mjs",
+    "test": "node tests/collector.test.mjs && node tests/websocket-sender.test.mjs && node tests/server-protocol.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}
