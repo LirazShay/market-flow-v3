@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server/start.mjs",
-    "test": "node tests/collector.test.mjs && node tests/websocket-sender.test.mjs && node tests/server-protocol.test.mjs && node tests/store-core.test.mjs",
+    "test": "node tests/collector.test.mjs && node tests/websocket-sender.test.mjs && node tests/server-protocol.test.mjs && node tests/store-core.test.mjs && node tests/dashboard.test.mjs",
     "test:duckdb": "node tests/duck-store.integration.test.mjs"
   },
   "dependencies": {

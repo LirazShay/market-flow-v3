@@ -50,8 +50,9 @@ function createStore({db,hash,validate,now=()=>new Date().toISOString()}){
     }catch(error){return Promise.reject(error);}
   }
   function count(){return serialize(()=>db.count());}
+  function dashboard(page){return serialize(()=>db.dashboard(page));}
   function close(){if(!closePromise){closing=true;closePromise=tail.then(()=>db.close());}return closePromise;}
-  return {persist,count,close};
+  return {persist,count,dashboard,close};
 }
 
 export {canonical,createStore};

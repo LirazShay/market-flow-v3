@@ -1,0 +1,61 @@
+import {startSyntheticClient} from "/browser/synthetic-client.mjs";
+import {displayValue,marketColumns} from "/display.mjs";
+const $=id=>document.getElementById(id);
+const put=(id,value)=>{$(id).textContent=value??"—";};
+let client=null,offset=0,reading=false,desired=0,readFailed=false,clientFailure=null,serverFailure=null,manual=false;
+function errors(){
+  const all=[readFailed?"קריאה ממסד הנתונים נכשלה; הערכים המוצגים עשויים להיות ישנים.":null,clientFailure,serverFailure].filter(Boolean);
+  $("error").hidden=!all.length;put("error",all.join("\n"));
+}
+function controls(){
+  $("start").disabled=!!client;$("count").disabled=!!client;
+  $("stop").disabled=!client;
+  $("resume").disabled=!client||client.state().running;
+  if(client){const s=client.state();put("queue","תור מקומי: "+s.pendingBatches+" | אישורים: "+s.confirmedBatches);}
+}
+function onEvent(e){
+  put("client-event",e.type+(e.reason?" — "+e.reason:"")+(e.message?" — "+e.message:""));
+  if(["error","overflow","rejected","disconnected","skipped"].includes(e.type))clientFailure="אירוע משדר אחרון: "+e.type+" "+(e.reason??e.message??"");
+  if(e.type==="rejected")client?.stop();
+  errors();controls();
+}
+$("start").onclick=()=>{const count=Number($("count").value);if(!Number.isInteger(count)||count<1||count>10000){clientFailure="יש להזין מספר שלם בין 1 ל־10000";errors();return;}try{client=startSyntheticClient({count,onEvent});controls();}catch{clientFailure="הפעלת משדר נכשלה";errors();}};
+$("stop").onclick=()=>{client?.stop();controls();};
+$("resume").onclick=()=>{client?.resume();controls();};
+function cell(tag,value){const node=document.createElement(tag);node.textContent=String(value??"—");return node;}
+function renderMetrics(data){
+  put("connection",data.connected?"מחובר":"מנותק");
+  put("total",data.total);put("coverage",data.last?data.last.receivedCount+" / "+data.last.expectedCount:"—");
+  put("receive-rate",data.receivedRate.toFixed(1));put("store-rate",data.storedRate.toFixed(1));
+  put("interval",data.measurementIntervalMs===null?"—":data.measurementIntervalMs.toFixed(0));
+  put("measured",data.measuredAt);put("received",data.receivedAt);put("stored",data.storedAt);
+  put("missing",data.last?(data.last.missingIds.join(", ")||"אין"):"—");
+  put("read-status","קריאת מדדים מתוך DuckDB: "+data.readAt+(desired?" (טבלת ההיסטוריה מוקפאת)":""));
+  serverFailure=data.lastError?"שגיאת שרת אחרונה: "+data.lastError.type+" "+(data.lastError.code??"")+" "+(data.lastError.reason??"")+" "+data.lastError.at:null;
+}
+function renderRows(data){
+  offset=data.offset;
+  const cols=marketColumns(data.rows),head=document.createElement("tr");
+  for(const key of ["נייר","שם","זמן מדידה","זמן קליטה","זמן שמירה","פרטים",...cols])head.append(cell("th",key));
+  $("head").replaceChildren(head);
+  const rows=data.rows.map(r=>{const tr=document.createElement("tr");for(const v of [r.securityId,r.securityNamePresent?displayValue(r,"securityName"):"חסר",r.measuredAt,r.receivedAt,r.storedAt])tr.append(cell("td",v));
+    const td=document.createElement("td"),button=document.createElement("button");button.textContent="פרטים";button.onclick=()=>{$("detail").hidden=false;$("detail").open=true;put("raw",JSON.stringify(r,null,2));};td.append(button);tr.append(td);
+    for(const key of cols){const td=cell("td",displayValue(r.market,key));td.title=td.textContent;tr.append(td);}return tr;});
+  $("body").replaceChildren(...rows);
+  put("page",data.rows.length?(offset+1)+"–"+(offset+data.rows.length)+" מתוך "+data.total+" בעת הקריאה":"אין רשומות בעמוד");
+  $("prev").disabled=offset===0;$("next").disabled=BigInt(offset+data.rows.length)>=BigInt(data.total)||data.rows.length===0;
+}
+async function refresh(){
+  if(reading)return;reading=true;const target=desired,limit=Number($("limit").value),table=manual||target===0;manual=false;
+  try{const response=await fetch("/api/dashboard?limit="+(table?limit:1)+"&offset="+(table?target:0),{cache:"no-store"});if(!response.ok)throw Error("HTTP "+response.status);const data=await response.json();
+    if(desired===target&&Number($("limit").value)===limit){renderMetrics(data);if(table)renderRows(data);readFailed=false;}
+  }catch{readFailed=true;put("read-status","קריאה נכשלה");put("connection","לא ידוע");}
+  finally{reading=false;errors();controls();if(manual||desired!==target||Number($("limit").value)!==limit)void refresh();}
+}
+function navigate(target){desired=target;manual=true;void refresh();}
+$("latest").onclick=()=>navigate(0);
+$("prev").onclick=()=>navigate(Math.max(0,offset-Number($("limit").value)));
+$("next").onclick=()=>navigate(offset+Number($("limit").value));
+$("reload").onclick=()=>navigate(desired);
+$("limit").onchange=()=>navigate(0);
+void refresh();setInterval(refresh,1000);

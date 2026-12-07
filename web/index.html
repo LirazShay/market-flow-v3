@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MarketFlow V3 | קליטת נתונים</title><link rel="stylesheet" href="/dashboard.css"></head>
+<body><main><header><h1>MarketFlow V3</h1><p>משימה 01 · מקור סינתטי בלבד · הרשומות נקראות מתוך DuckDB</p></header>
+<section class="panel controls"><label>מספר ניירות בבדיקה <input id="count" type="number" min="1" max="10000" value="561"></label><button id="start">התחל איסוף</button><button id="stop" disabled>עצור איסוף</button><button id="resume" disabled>המשך איסוף</button><span id="queue">תור מקומי: —</span><div id="client-event" role="status">האיסוף אינו פעיל</div></section>
+<p id="error" role="alert" hidden></p><p id="read-status" role="status">טרם נקראו נתונים</p>
+<section class="metrics" aria-label="נתוני קליטה">
+<div><span>מצב חיבור</span><strong id="connection">—</strong></div>
+<div><span>רשומות שמורות</span><strong id="total">—</strong></div>
+<div><span>ניירות בקבוצה האחרונה שנשמרה</span><strong id="coverage">—</strong></div>
+<div><span>קצב קליטת רשומות שנשמרו / שנ׳ (10 שנ׳)</span><strong id="receive-rate">—</strong></div>
+<div><span>קצב שמירה / שנ׳ (10 שנ׳)</span><strong id="store-rate">—</strong></div>
+<div><span>מרווח מדידות חציוני (ms)</span><strong id="interval">—</strong></div>
+</section>
+<section class="panel times"><div>מדידה אחרונה <b id="measured">—</b></div><div>קליטה אחרונה <b id="received">—</b></div><div>זמן טרנזקציה אחרונה <b id="stored">—</b></div><div>חסרים בקבוצה האחרונה <b id="missing">—</b></div><div>קצב עדכון המקור: לא נמדד; זמני המקור מוצגים בכל רשומה.</div></section>
+<section class="panel"><h2>היסטוריית מדידות</h2><div class="controls"><button id="latest">אחרונות</button><button id="prev" disabled>הקודם</button><button id="next" disabled>הבא</button><button id="reload">רענן עמוד</button><label>גודל עמוד <select id="limit"><option>25</option><option>50</option><option>100</option></select></label><span id="page">—</span></div><p>העמוד הראשון מתרענן אוטומטית. עימוד היסטורי עשוי להשתנות עם הגעת רשומות חדשות.</p><div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div><p>בחרו ״פרטים״ לכל השדות, זמני המקור ומזהי המדידה. null, ערך ריק, אפס ושדה חסר מוצגים בנפרד.</p><details id="detail" hidden><summary>פרטי הרשומה שנבחרה</summary><pre id="raw" dir="ltr"></pre></details></section>
+</main><script type="module" src="/dashboard.mjs"></script></body></html>

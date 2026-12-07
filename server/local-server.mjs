@@ -2,20 +2,53 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { WebSocketServer } from "ws";
 import { marketFields, allowUpgrade, handleBatch } from "./protocol.mjs";
+import { parsePage } from "./dashboard-core.mjs";
 
 const HOST = "127.0.0.1", PORT = 8765, MAX_BYTES = 4 * 1024 * 1024;
 const staticFiles = new Set(["collector.mjs","synthetic-source.mjs","websocket-sender.mjs","synthetic-client.mjs"]);
 
-export function createLocalServer({persist=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
-  const emit = event => { try { onEvent(event); } catch {} };
+export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
+  let lastError=null, readBusy=false;
+  const emit = event => {
+    if(["ingest-error","socket-error","rejected"].includes(event.type))lastError={at:new Date().toISOString(),type:event.type,code:event.code??null,reason:event.reason??null};
+    try { onEvent(event); } catch {}
+  };
   const server = http.createServer(async (req,res)=>{
     res.setHeader("Cache-Control","no-store");
     res.setHeader("X-Content-Type-Options","nosniff");
     if(req.headers.host!==HOST+":"+PORT){res.writeHead(403).end();return;}
     if(req.method!=="GET"){res.writeHead(405).end();return;}
-    if(req.url==="/"||req.url==="/health"){
+    if(req.url==="/health"){
       res.setHeader("Content-Type","application/json");
       res.end(JSON.stringify({service:"market-flow-v3",sourceKind:"synthetic",storageConfigured:typeof persist==="function",connected:wss.clients.size}));
+      return;
+    }
+
+    let url;
+    try{url=new URL(req.url,"http://127.0.0.1:8765");}catch{res.writeHead(400).end();return;}
+    if(url.pathname==="/api/dashboard"){
+      let page;
+      try{page=parsePage(url.searchParams);}catch{res.writeHead(400).end("Invalid pagination");return;}
+      if(!dashboard){res.writeHead(503).end("Storage unavailable");return;}
+      if(readBusy){res.writeHead(429).end("Dashboard read in progress");return;}
+      readBusy=true;
+      try{
+        const result=await dashboard(page);
+        res.setHeader("Content-Type","application/json; charset=utf-8");
+        res.end(JSON.stringify({...result,connected:wss.clients.size,lastError,readAt:new Date().toISOString()}));
+      }catch{res.writeHead(503).end("Database read failed");}
+      finally{readBusy=false;}
+      return;
+    }
+    const uiFiles={"/":["index.html","text/html"],"/dashboard.css":["dashboard.css","text/css"],"/dashboard.mjs":["dashboard.mjs","text/javascript"],"/display.mjs":["display.mjs","text/javascript"]};
+    if(Object.hasOwn(uiFiles,req.url)){
+      const [file,mime]=uiFiles[req.url];
+      try{
+        const content=await readFile(new URL("../web/"+file,import.meta.url));
+        res.setHeader("Content-Type",mime+"; charset=utf-8");
+        res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self' ws://127.0.0.1:8765; frame-ancestors 'none'; base-uri 'none'");
+        res.end(content);
+      }catch{res.writeHead(500).end();}
       return;
     }
     const name=req.url?.startsWith("/browser/")?req.url.slice(9):"";
@@ -47,7 +80,7 @@ export function createLocalServer({persist=null, onEvent=event=>console.info("[M
         const result=await handleBatch(data.toString("utf8"),{marketFields,persist,maxBytes:MAX_BYTES,receivedAt});
         if(ws.readyState!==1)return;
         if(result.close){emit({type:"ingest-error",code:result.close,reason:result.reason});ws.close(result.close,result.reason);}
-        else {ws.send(JSON.stringify(result.reply));emit({type:result.reply.type,batchId:result.reply.batchId});}
+        else {ws.send(JSON.stringify(result.reply));emit({type:result.reply.type,batchId:result.reply.batchId,code:result.reply.code});}
       }catch{emit({type:"ingest-error",code:1011});if(ws.readyState===1)ws.close(1011,"Internal failure");}
       finally{busy=false;}
     });

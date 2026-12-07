@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { createStore, canonical } from "./store-core.mjs";
 import { validateBatch, marketFields } from "./protocol.mjs";
+import { mapDashboard } from "./dashboard-core.mjs";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS market_data (
@@ -73,6 +74,34 @@ export async function openDuckStore(path="data/market.duckdb"){
     async count(){
       const result=await connection.runAndReadAll("SELECT CAST(count(*) AS VARCHAR) FROM market_data");
       return result.getRows()[0][0];
+    },
+
+    async dashboard({limit,offset}){
+      const query=async (sql,params=[]) => (await connection.runAndReadAll(sql,params)).getRows();
+      const stamp=column=>"strftime("+column+" AT TIME ZONE 'UTC', '%Y-%m-%dT%H:%M:%S.%gZ')";
+      const [summary]=await query(`SELECT CAST(count(*) AS VARCHAR),
+        CAST(count(*) FILTER (WHERE received_at > current_timestamp - INTERVAL '10 seconds' AND received_at <= current_timestamp) AS DOUBLE)/10,
+        CAST(count(*) FILTER (WHERE stored_at > current_timestamp - INTERVAL '10 seconds' AND stored_at <= current_timestamp) AS DOUBLE)/10,
+        ${stamp("max(measured_at)")}, ${stamp("max(received_at)")}, ${stamp("max(stored_at)")} FROM market_data`);
+      const [latest]=await query(`SELECT batch_id,received_count,expected_count,complete,CAST(missing_ids AS VARCHAR),${stamp("collected_at")}
+        FROM market_data ORDER BY stored_at DESC,batch_id DESC LIMIT 1`);
+      const [[interval]]=await query(`WITH recent AS (
+        SELECT batch_id,max(collected_at) AS collected FROM market_data GROUP BY batch_id
+        ORDER BY collected DESC,batch_id DESC LIMIT 2
+      ), ranked AS (
+        SELECT batch_id,row_number() OVER (ORDER BY collected DESC,batch_id DESC) AS rn FROM recent
+      )
+      SELECT CAST(median(epoch_ms(newer.measured_at)-epoch_ms(older.measured_at)) AS DOUBLE)
+      FROM ranked a JOIN market_data newer ON newer.batch_id=a.batch_id
+      JOIN ranked b ON b.rn=2
+      JOIN market_data older ON older.batch_id=b.batch_id AND older.security_id=newer.security_id
+      WHERE a.rn=1 AND newer.measured_at>=older.measured_at`);
+      const rows=await query(`SELECT measurement_id,batch_id,security_id,security_name,security_name_present,
+        ${stamp("measured_at")},${stamp("collected_at")},${stamp("received_at")},${stamp("stored_at")},
+        source_kind,CAST(market AS VARCHAR),CAST(source_times AS VARCHAR),complete,expected_count,received_count,
+        CAST(missing_ids AS VARCHAR),batch_hash FROM market_data
+        ORDER BY stored_at DESC,measurement_id DESC LIMIT $1 OFFSET $2`,[limit,offset]);
+      return mapDashboard(summary,latest,interval,rows,{limit,offset});
     },
     close(){try{connection.closeSync();}finally{instance.closeSync();}}
   };
