@@ -15,3 +15,7 @@ Open http://127.0.0.1:8765/ after npm start. The dashboard does not start collec
 Rates are persisted unique measurement counts with received_at/stored_at in the preceding 10 seconds divided by 10, not packets or exact commit time. Last batch by stored_at; median actual acquisition gap for common securities in the two latest acquired batches. Source-update cadence unknown. Last server error retained in RAM. Queries may become expensive with large history; not benchmarked. One dashboard read at a time.
 
 QA: 17 isolated helper checks executed with mock URL parameters. Native URLSearchParams test saved. SQL execution, native HTTP/WebSocket, DOM and timing not tested. Next C06: short native end-to-end verification and explicit blocker reporting. No live bank connection.
+
+## C06 — native verification gate
+
+Run `npm run test:all` with dependencies installed and port 8765 free. The end-to-end test starts a real child server against a temporary DuckDB, sends four synthetic batches, verifies replay and conflicts, partial data, disconnected dashboard reads, independent DB counts and process restart. See [QA gate](../docs/task-01-qa.md). Native run is pending because the required packages are not installed in the available runtime. No results are claimed.
