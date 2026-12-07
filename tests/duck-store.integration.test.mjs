@@ -33,6 +33,8 @@ try{
   assert.equal(await store.count(),"6");
   assert.equal((await store.persist(batch)).replay,true);
   assert.equal(await store.count(),"6");
+  const view=await store.dashboard({limit:3,offset:0});
+  assert.equal(view.total,"6");assert.equal(view.rows.length,3);
   await store.close();store=null;
   const instance=await DuckDBInstance.create(path);
   const con=await instance.connect();
@@ -48,6 +50,11 @@ try{
     assert.equal(JSON.parse(rows[0][3]).LastDealTimeOnly,"");
     const tables=await con.runAndReadAll("SELECT table_name FROM information_schema.tables WHERE table_schema='main' AND table_type='BASE TABLE'");
     assert.deepEqual(tables.getRows(),[["market_data"]]);
+    // Deliberately alter this disposable test database only.
+    await con.run("UPDATE market_data SET market=json_merge_patch(market, CAST($1 AS JSON)) WHERE batch_id='test-a' AND security_id='SYN-0001'",[JSON.stringify({SyntheticExtra:999})]);
   }finally{con.closeSync();instance.closeSync();}
-  console.log("PASS native DuckDB write, replay, conflict, history, reopen and raw JSON");
+  store=await openDuckStore(path);
+  await assert.rejects(store.persist(batch),{code:"BATCH_CONFLICT"});
+  assert.equal(await store.count(),"6");
+  console.log("PASS native DuckDB write, replay, conflict, history, reopen, raw JSON and altered-row detection");
 }finally{if(store)await store.close();await rm(dir,{recursive:true,force:true});}

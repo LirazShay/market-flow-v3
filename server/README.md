@@ -19,3 +19,6 @@ QA: 17 isolated helper checks executed with mock URL parameters. Native URLSearc
 ## C06 — native verification gate
 
 Run `npm run test:all` with dependencies installed and port 8765 free. The end-to-end test starts a real child server against a temporary DuckDB, sends four synthetic batches, verifies replay and conflicts, partial data, disconnected dashboard reads, independent DB counts and process restart. See [QA gate](../docs/task-01-qa.md). Native run is pending because the required packages are not installed in the available runtime. No results are claimed.
+
+## R03 review
+The store verifies actual rows (including market JSON, source timestamps, and identity) before commit and on identical replay. A replay mismatch rejects the batch, never repairs or overwrites history. First receipt time is immutable. Queue limit four; ambiguous transaction initialization/rollback disables operations until restart. Native execution and readback cost remain unverified. See ../docs/task-01-review.md.

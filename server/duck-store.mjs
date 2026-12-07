@@ -29,7 +29,10 @@ CREATE TABLE IF NOT EXISTS market_data (
 CREATE INDEX IF NOT EXISTS market_batch_idx ON market_data(batch_id);
 `;
 const INSERT = `
-INSERT INTO market_data
+INSERT INTO market_data (
+ measurement_id,batch_id,batch_hash,source_kind,security_id,security_name,security_name_present,
+ measured_at,collected_at,received_at,stored_at,expected_count,received_count,complete,missing_ids,market,source_times
+)
 SELECT
  json_extract_string(j.value, '$.measurement_id'),
  json_extract_string(j.value, '$.batch_id'),
@@ -52,7 +55,7 @@ FROM json_each(CAST($1 AS JSON)) AS j
 `;
 
 export async function openDuckStore(path="data/market.duckdb"){
-  if(path===":memory:")throw new Error("Persistent file required");
+  if(typeof path!=="string"||!path.trim()||path===":memory:")throw new Error("Persistent file required");
   const file=resolve(path);
   await mkdir(dirname(file),{recursive:true});
   const instance=await DuckDBInstance.create(file);
@@ -61,24 +64,26 @@ export async function openDuckStore(path="data/market.duckdb"){
     connection=await instance.connect();
     await connection.run(SCHEMA);
   }catch(error){connection?.closeSync();instance.closeSync();throw error;}
+  const execute=async(sql,params)=>{const result=await connection.run(sql,params);result.closeSync?.();};
+  const query=async(sql,params)=>{const reader=await connection.runAndReadAll(sql,params);try{return reader.getRows();}finally{reader.closeSync?.();}};
+  const stamp=column=>"strftime("+column+" AT TIME ZONE 'UTC', '%Y-%m-%dT%H:%M:%S.%gZ')";
   const db={
-    begin:()=>connection.run("BEGIN TRANSACTION"),
-    commit:()=>connection.run("COMMIT"),
-    rollback:()=>connection.run("ROLLBACK"),
+    begin:()=>execute("BEGIN TRANSACTION"),
+    commit:()=>execute("COMMIT"),
+    rollback:()=>execute("ROLLBACK"),
     async lookup(id){
-      const result=await connection.runAndReadAll("SELECT CAST(count(*) AS INTEGER), min(batch_hash), max(batch_hash) FROM market_data WHERE batch_id=$1",[id]);
-      const [count,minHash,maxHash]=result.getRows()[0];
-      return {count,minHash,maxHash};
+      const rows=await query(`SELECT measurement_id,batch_id,batch_hash,source_kind,security_id,security_name,security_name_present,
+        ${stamp("measured_at")},${stamp("collected_at")},${stamp("received_at")},${stamp("stored_at")},
+        expected_count,received_count,complete,CAST(missing_ids AS VARCHAR),CAST(market AS VARCHAR),CAST(source_times AS VARCHAR)
+        FROM market_data WHERE batch_id=$1 LIMIT 10001`,[id]);
+      return rows.map(r=>({measurement_id:r[0],batch_id:r[1],batch_hash:r[2],source_kind:r[3],security_id:r[4],security_name:r[5],security_name_present:r[6],
+        measured_at:r[7],collected_at:r[8],received_at:r[9],stored_at:r[10],expected_count:r[11],received_count:r[12],complete:r[13],
+        missing_ids:JSON.parse(r[14]),market:JSON.parse(r[15]),source_times:JSON.parse(r[16])}));
     },
-    insert:rows=>connection.run(INSERT,[JSON.stringify(rows)]),
-    async count(){
-      const result=await connection.runAndReadAll("SELECT CAST(count(*) AS VARCHAR) FROM market_data");
-      return result.getRows()[0][0];
-    },
+    insert:rows=>execute(INSERT,[JSON.stringify(rows)]),
+    async count(){return (await query("SELECT CAST(count(*) AS VARCHAR) FROM market_data"))[0][0];},
 
     async dashboard({limit,offset}){
-      const query=async (sql,params=[]) => (await connection.runAndReadAll(sql,params)).getRows();
-      const stamp=column=>"strftime("+column+" AT TIME ZONE 'UTC', '%Y-%m-%dT%H:%M:%S.%gZ')";
       const [summary]=await query(`SELECT CAST(count(*) AS VARCHAR),
         CAST(count(*) FILTER (WHERE received_at > current_timestamp - INTERVAL '10 seconds' AND received_at <= current_timestamp) AS DOUBLE)/10,
         CAST(count(*) FILTER (WHERE stored_at > current_timestamp - INTERVAL '10 seconds' AND stored_at <= current_timestamp) AS DOUBLE)/10,
