@@ -82,32 +82,41 @@ const batches=[],events=[];
 try{
   await startServer();
   let d=await json("/api/dashboard");
-  assert.equal(d.total,"0");assert.deepEqual(d.rows,[]);assert.equal(d.last,null);
+  assert.equal(d.total,"0");assert.deepEqual(d.rows,[]);assert.equal(d.last,null);assert.equal(d.ingress.last,null);assert.equal(d.ingress.rowsPerSecond,0);
   const home=await fetch(base+"/",{signal:AbortSignal.timeout(3000)});
   assert.equal(home.status,200);assert.match(await home.text(),/MarketFlow V3/);
-  assert.equal((await fetch(base+"/api/dashboard?limit=101")).status,400);
+  for(const asset of ["/dashboard.mjs","/display.mjs","/refresh-controller.mjs","/dashboard.css","/browser/contract.mjs","/browser/collector.mjs","/browser/synthetic-source.mjs","/browser/websocket-sender.mjs","/browser/synthetic-client.mjs"]){
+    const response=await fetch(base+asset,{signal:AbortSignal.timeout(3000)});
+    assert.equal(response.status,200,asset);assert.ok((await response.text()).length>0,asset);
+  }
+  assert.equal((await fetch(base+"/api/dashboard?limit=101",{signal:AbortSignal.timeout(3000)})).status,400);
   console.log("PASS startup, empty DB and dashboard route");
 
   const source=createSyntheticSource({fields,count:561});
-  sender=createWebSocketSender({socketFactory:url=>new WebSocket(url,{origin:base}),onEvent:e=>events.push(e)});
+  sender=createWebSocketSender({socketFactory:url=>new WebSocket(url,{origin:base}),onEvent:e=>events.push({...e,observedAt:Date.now()})});
   collector=createCollector({source,send:batch=>{
     batches.push(batch);
     sender.enqueue(batch);
     if(batches.length===4)collector.stop();
   },onEvent:e=>events.push(e)});
+  const startedAt=performance.now();
   sender.start();collector.start();
   await until(()=>sender.state().confirmedBatches===4,"four durable batch acknowledgements",12000);
+  const elapsedMs=performance.now()-startedAt;
   collector.stop();sender.stop();
   assert.equal(batches.length,4);
+  console.log("Durable rows per elapsed second (startup included):",2244/(elapsedMs/1000),"elapsed ms:",elapsedMs);
+  console.log("Durable ACK latency (ms, acquisition to acknowledgement):",batches.map(b=>{const e=events.find(x=>x.type==="persisted"&&x.batchId===b.batchId);return e?e.observedAt-Date.parse(b.collectedAt):null;}));
   assert.equal(sender.state().pendingBatches,0);
-  assert.equal(events.some(e=>["error","overflow","rejected","skipped"].includes(e.type)),false);
+  assert.equal(events.some(e=>["error","invalid-batch","overflow","rejected","skipped"].includes(e.type)),false);
   const gaps=batches.slice(1).map((b,i)=>Date.parse(b.records[0].measuredAt)-Date.parse(batches[i].records[0].measuredAt));
   console.log("Measured acquisition gaps (ms):",gaps,"mean:",gaps.reduce((a,b)=>a+b,0)/gaps.length);
   assert.ok(gaps.every(g=>g>=750&&g<=1500),"short synthetic cadence outside acceptance range");
   d=await json("/api/dashboard?limit=100&offset=0");
   assert.equal(d.total,"2244");assert.equal(d.rows.length,100);assert.equal(d.last.receivedCount,561);
   assert.equal(d.last.complete,true);assert.ok(d.measurementIntervalMs>=750&&d.measurementIntervalMs<=1500);
-  assert.deepEqual(d.rows[0].market,batches.at(-1).records.find(r=>r.securityId===d.rows[0].securityId).market);
+  for(const row of d.rows){const expected=batches.find(b=>b.batchId===row.batchId)?.records.find(r=>r.measurementId===row.measurementId);assert.ok(expected,"row must belong to a sent batch");assert.deepEqual(row.market,expected.market);assert.deepEqual(row.sourceTimes,expected.sourceTimes);}
+  assert.equal(d.ingress.last.receivedCount,561);assert.ok(d.ingress.rowsPerSecond>=0);
   console.log("PASS 4 x 561 through real collector, sender, WebSocket, DuckDB and dashboard");
   await until(async()=> (await json("/health")).connected===0,"sender disconnect");
 
@@ -144,7 +153,7 @@ try{
   }finally{connection.closeSync();instance.closeSync();}
   await startServer();
   d=await json("/api/dashboard");
-  assert.equal(d.connected,0);assert.equal(d.total,"2246");
+  assert.equal(d.connected,0);assert.equal(d.total,"2246");assert.equal(d.ingress.last,null);assert.equal(d.ingress.rowsPerSecond,0);
   const reopened=await connectRaw();
   assert.equal((await roundTrip(reopened,replay)).persistedCount,561);
   assert.equal((await json("/api/dashboard")).total,"2246");

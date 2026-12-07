@@ -1,33 +1,35 @@
-# Task 01 — C06 native QA gate
+# Task 01 — final review / native QA gate
 
-## State
+Review R01–R05 completed for the synthetic path. Current status: code reviewed and isolated regression passed; native acceptance is blocked. Not a completed Task 01.
 
-- Base C05 commit: d9aa7adae8f03cc50e7c1952227373a93e8d221f.
-- Synthetic collector, WebSocket, server, single-table DuckDB adapter and dashboard implemented.
-- Previous 105 assertions were executed in isolated logic/mock environments, not the native stack.
-- C06 adds a native smoke test (real child server, real WS, real persistent DuckDB, dashboard read, restart). It has NOT been run.
-- Local environment probe: Node v22.16.0, npm 10.9.2; ws and @duckdb/node-api unavailable, no cached matching packages. Native integration is blocked in the current workflow. No Actions, no external bank connection.
+## Evidence
 
-## Run on the local Windows machine
+At R04 commit c9d476821d38828b55ab7679c3f1654bb6c20951, all nine saved logic test suites were fetched through GitHub and re-executed in a JavaScript isolate with imports/exports resolved into local function bindings (not the native Node module loader); URLSearchParams and structuredClone substituted with limited test shims. Counts: collector 18, sender 25, server protocol 27, store 18, dashboard 17, contract review 20, transport review 22, storage review 18, dashboard review 17. Total 182 passed. Native-only modules and the updated smoke test passed syntax compilation after stripping imports/exports; referenced dashboard DOM IDs exist. This is not native module, SQL or browser execution.
 
-1. Obtain this development branch through GitHub. Install Node.js 20+ (supported by project).
-2. In repository root: npm install
-3. npm run test:all
-4. npm start
-5. Open http://127.0.0.1:8765/ and run a short synthetic collection manually. Stop and verify history remains. Restart the server and verify history again.
+Direct versions pinned to npm releases confirmed on 2026-12-07: ws 8.23.1, @duckdb/node-api 2.0.1-r.1 (the npm package release, not the engine version). Sources: https://www.npmjs.com/package/ws?activeTab=versions and https://www.npmjs.com/package/@duckdb/node-api . Prior native probe: Node v22.16.0, npm 10.9.2; dependencies not installed/cached and registry lookup failed EAI_AGAIN. Installation, lockfile generation, transitive dependency audit and native QA remain unverified; no fabricated lockfile.
 
-Port 8765 must be unused when running the smoke test. It launches its own process and uses a temporary DB, not data/market.duckdb. The smoke test attempts four scheduled batches of 561 synthetic rows (~3 seconds of acquisition), checks three gaps in 750–1500 ms tolerance, compares persisted rows with HTTP responses, tests replay/conflict/invalid/partial input, disconnect, independent SQL count and process restart. This is not sustained-load evidence or a browser-rendering test. The test reports measured gaps when run. Do not report acceptance until test output is available. A browser manual check remains necessary.
+## Run locally (Windows)
 
-## Acceptance status
+1. Obtain branch feature/task-01-local-ingestion through GitHub.
+2. Use Node.js 22 or newer supported LTS. In the repository root run:
+   ```sh
+   npm install
+   npm run test:all
+   ```
+3. Keep port 8765 free for tests. The native integration test uses a temporary DB and its own server. It attempts four batches of 561 synthetic rows, reports acquisition gaps, elapsed durable throughput and ACK latencies; checks 750–1500 ms acquisition gap tolerance, reads actual rows, validates partial/replay/conflict/invalid input, checks ingress counters and static assets, confirms independent DB counts and restart.
+4. After successful tests, run npm start and open http://127.0.0.1:8765/ . Start short synthetic collection; check displayed coverage, queue, stored count, rates, history and errors. Stop; confirm history remains. Restart server and verify persistence. No bank session or account data.
+5. Retain the real test output; review generated package-lock.json and npm audit before final acceptance.
 
-| Requirement | Evidence |
+## Acceptance
+
+| Requirement | Status |
 |---|---|
-| WebSocket -> DuckDB | Implemented; native test pending |
-| DB rows and dashboard agree | Implemented; native test pending |
-| Persist after restart and disconnected read | Implemented; native test pending |
-| Replay, invalid, missing data | Mock checks passed; native test pending |
-| One-second synthetic acquisition | Target configured; actual cadence unverified |
-| Live authorized data | Not implemented or verified; authorization/source capability not established |
-| User acceptance | Pending |
+| WebSocket to DuckDB | Implemented; native execution pending |
+| Database rows match dashboard | Implemented; native execution pending |
+| Persistence on restart and disconnected read | Implemented; native execution pending |
+| Replay, missing, invalid input, ACK ordering | Isolated regression passed; native execution pending |
+| One-second synthetic cadence and durable throughput | Native measurement pending |
+| Authorized live source | Not implemented; permission, compatibility, source rate unverified |
+| Manual browser and user acceptance | Pending |
 
-No further infrastructure or features are needed before native verification. Do not merge or call task 01 complete on the strength of mock checks. Obtain native evidence and fix concrete failures; if runtime access cannot be established, stop at the gate and provide the short local test command. TASK.md remains the scope authority.
+No further features or review loops before evidence. No Actions or prolonged tests. No merge to main while the documented gate is open. TASK.md is the scope authority.

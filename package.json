@@ -14,7 +14,7 @@
     "test:all": "npm test && npm run test:duckdb && npm run test:e2e"
   },
   "dependencies": {
-    "ws": "^8.18.3",
-    "@duckdb/node-api": "2.0.1"
+    "ws": "8.23.1",
+    "@duckdb/node-api": "2.0.1-r.1"
   }
 }

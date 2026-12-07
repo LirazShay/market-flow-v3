@@ -1,6 +1,6 @@
 # C04 — local ingestion and DuckDB persistence
 
-Node.js 20+, ws and official @duckdb/node-api (pinned 2.0.1; API reference: https://duckdb.org/docs/stable/clients/node_neo/overview). Run npm install, npm test, npm run test:duckdb, npm start. Native package installation has not yet been executed in the GitHub-only workflow. No package lock generated yet. Default persistent path data/market.duckdb; MARKETFLOW_DB_PATH may override it. The server fails to start if DB initialization fails. /health reports whether storage is configured, not a verified persistence count.
+Node.js 20+ (22+ supported LTS recommended for local QA), ws 8.23.1 and official @duckdb/node-api (pinned 2.0.1-r.1; API reference: https://duckdb.org/docs/stable/clients/node_neo/overview). Run npm install, npm test, npm run test:duckdb, npm start. Native package installation has not yet been executed in the GitHub-only workflow. No package lock generated yet. Default persistent path data/market.duckdb; MARKETFLOW_DB_PATH may override it. The server fails to start if DB initialization fails. /health reports whether storage is configured, not a verified persistence count.
 
 C03 access controls remain: 127.0.0.1:8765, exact local origin, one active socket, 4 MiB payload, synthetic only. No bank or account data. No arbitrary SQL endpoint.
 
@@ -25,3 +25,6 @@ The store verifies actual rows (including market JSON, source timestamps, and id
 
 ## R04 review
 Dashboard now exposes `ingress` separately from persisted database rates. Valid messages processed by the ingress gate count including repeats (ten calendar-second buckets including current second; reset on restart/clock regression), not unique measurements. Last received group may differ from last stored group. History request failures retry the same page; metrics refresh separately, with stale warnings and 4-second HTTP timeout. SQL avoids grouping the whole history by batch, but scans and offset paging still have unmeasured cost. Native verification pending.
+
+## R05 final review
+All nine saved logic suites passed isolated re-execution (182 assertions); native tests and dependency installation still pending. Exact npm direct versions pinned. Follow ../docs/task-01-qa.md; do not report native acceptance without output.
