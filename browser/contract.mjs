@@ -1,0 +1,123 @@
+export const marketFields = Object.freeze([
+  "Key",
+  "LastKnownRate",
+  "type",
+  "ItemType",
+  "ContinuousLastDealRate",
+  "BaseRateChangePercentage",
+  "LastDealRateBaseRateChangePercentage",
+  "LastKnownRateDate",
+  "DailyTurnover",
+  "DailyNISRevenue",
+  "DailyLowestRate",
+  "DailyHighestRate",
+  "LastDealVolume",
+  "DailyDealsQuantity",
+  "BaseRate",
+  "SellLimit1",
+  "BuyLimit1",
+  "SellVolume1",
+  "BuyVolume1",
+  "trade_time",
+  "LastDealTimeOnly",
+  "DailyAvrageRate",
+  "DailyAvrageRateMaof",
+  "ChangeBaseRateBuy1",
+  "ChangeBaseRateSell1",
+  "BuyReturn1",
+  "SellReturn1",
+  "SellLimit2",
+  "BuyLimit2",
+  "SellVolume2",
+  "BuyVolume2",
+  "ChangeBaseRateBuy2",
+  "ChangeBaseRateSell2",
+  "SellLimit3",
+  "BuyLimit3",
+  "SellVolume3",
+  "BuyVolume3",
+  "ChangeBaseRateBuy3",
+  "ChangeBaseRateSell3",
+  "SellLimit4",
+  "BuyLimit4",
+  "SellVolume4",
+  "BuyVolume4",
+  "ChangeBaseRateBuy4",
+  "ChangeBaseRateSell4",
+  "SellLimit5",
+  "BuyLimit5",
+  "SellVolume5",
+  "BuyVolume5",
+  "ChangeBaseRateBuy5",
+  "ChangeBaseRateSell5",
+  "BnS_Bursa",
+  "BnSVega",
+  "BnSDelta",
+  "BnSGamma",
+  "BnSOmega",
+  "BnSTheta",
+  "OpenPositions",
+  "GalumPrice",
+  "GalumChangePercentage"
+]);
+
+function requireBatchId(v){if(typeof v!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(v))throw TypeError("Invalid batch identifier");return v;}
+
+function requireSecurityId(v){if(typeof v!=="string"||!/^SYN-(?:[0-9]{4}|10000)$/.test(v)||v==="SYN-0000")throw TypeError("Invalid synthetic security ID");return v;}
+
+function requireUtc(v){if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString()!==v)throw TypeError("Invalid UTC timestamp");return v;}
+
+function requirePlain(v,label){if(!v||typeof v!=="object"||Array.isArray(v)||(Object.getPrototypeOf(v)!==Object.prototype&&Object.getPrototypeOf(v)!==null))throw TypeError("Invalid "+label);return v;}
+
+function exact(v,required,optional=[]){
+  requirePlain(v,"object");
+  const keys=Reflect.ownKeys(v);
+  if(required.some(k=>!Object.hasOwn(v,k))||keys.some(k=>typeof k!=="string"||(!required.includes(k)&&!optional.includes(k))))throw TypeError("Unexpected or missing field");
+  for(const k of keys){const d=Object.getOwnPropertyDescriptor(v,k);if(!d.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Non-data property");}
+}
+
+function denseArray(v,max=10000){if(!Array.isArray(v)||v.length>max||Reflect.ownKeys(v).length!==v.length+1)throw TypeError("Invalid array");for(let i=0;i<v.length;i++){const d=Object.getOwnPropertyDescriptor(v,String(i));if(!d?.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Invalid array entry");}return v;}
+
+function validateMarket(market,sourceTimes,securityId,fields){
+  requirePlain(market,"market");requirePlain(sourceTimes,"sourceTimes");
+  const allowed=new Set(fields), times=new Set(["LastKnownRateDate","trade_time","LastDealTimeOnly","AsOfDate"]);
+  function entries(v){return Reflect.ownKeys(v).map(k=>{const d=Object.getOwnPropertyDescriptor(v,k);if(typeof k!=="string"||!d.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Non-data property");return [k,d.value];});}
+  for(const [key,v] of entries(market)){
+    if(!allowed.has(key)&&!/^Synthetic[A-Za-z0-9_]{1,64}$/.test(key))throw TypeError("Unapproved synthetic market field");
+    if(v!==null&&typeof v!=="boolean"&&typeof v!=="string"&&!(typeof v==="number"&&Number.isFinite(v)&&(!Number.isInteger(v)||Number.isSafeInteger(v))&&!Object.is(v,-0)))throw TypeError("Unsupported market value");
+    if(typeof v==="string"&&v.length>256)throw TypeError("Market string too long");
+    if(times.has(key)&&v!==null&&typeof v!=="string")throw TypeError("Invalid market timestamp");
+    if(times.has(key)&&(!Object.hasOwn(sourceTimes,key)||sourceTimes[key]!==v))throw TypeError("Source timestamp missing or different");
+  }
+  if(!Object.hasOwn(market,"Key")||market.Key!==securityId)throw TypeError("Invalid market identity");
+  for(const [key,v] of entries(sourceTimes)){
+    if(!times.has(key)||(v!==null&&(typeof v!=="string"||v.length>128)))throw TypeError("Invalid source timestamp");
+    if(Object.hasOwn(market,key)&&market[key]!==v)throw TypeError("Conflicting source time");
+  }
+}
+
+function validateRecord(record,collectedAt,fields,batchId=null){
+  const required=["securityId","measuredAt","market","sourceTimes"];
+  if(batchId!==null)required.push("measurementId");
+  exact(record,required,["securityName"]);
+  const id=requireSecurityId(record.securityId);
+  requireUtc(record.measuredAt);
+  if(record.measuredAt>collectedAt)throw TypeError("Measurement after collection");
+  if(batchId!==null&&record.measurementId!==JSON.stringify([batchId,id]))throw TypeError("Invalid measurement identity");
+  if(Object.hasOwn(record,"securityName")&&record.securityName!==null&&record.securityName!=="Synthetic "+Number(id.slice(4)))throw TypeError("Invalid synthetic name");
+  validateMarket(record.market,record.sourceTimes,id,fields);
+  return id;
+}
+
+function validateBatch(batch,fields=marketFields){
+  exact(batch,["type","version","sourceKind","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
+  if(batch.type!=="batch"||batch.version!==1||batch.sourceKind!=="synthetic")throw TypeError("Only synthetic v1 supported");
+  requireBatchId(batch.batchId);requireUtc(batch.collectedAt);
+  const records=denseArray(batch.records),missing=denseArray(batch.missingIds);
+  if(!Number.isSafeInteger(batch.expectedCount)||batch.expectedCount<1||batch.expectedCount>10000||batch.receivedCount!==records.length||batch.expectedCount!==records.length+missing.length||batch.complete!==(missing.length===0))throw TypeError("Invalid batch coverage");
+  const seen=new Set();
+  for(const id of missing){requireSecurityId(id);if(seen.has(id))throw TypeError("Duplicate ID");seen.add(id);}
+  for(const r of records){const id=validateRecord(r,batch.collectedAt,fields,batch.batchId);if(seen.has(id))throw TypeError("Duplicate ID");seen.add(id);}
+  return batch;
+}
+export {requireBatchId,requireSecurityId,requireUtc,exact,denseArray,validateRecord,validateBatch};
