@@ -8,7 +8,7 @@ async function runTests({buildBatch,createCollector,createSyntheticSource,fields
   const t="2026-01-01T10:00:01.000Z", t2="2026-01-01T10:00:02.000Z";
   const source=createSyntheticSource({fields,count:3,now:()=>t});
   const raw=await source();
-  raw.records[0].market.NewField={nested:[0,null,""]};
+  raw.records[0].market.SyntheticNew=17;
   delete raw.records[0].market.BuyVolume1;
   const a=buildBatch(raw,"a",t), b=buildBatch(raw,"b",t2);
   check(a.complete&&a.records.length===3,"complete dynamic universe");
@@ -22,7 +22,7 @@ async function runTests({buildBatch,createCollector,createSyntheticSource,fields
   await rejects(()=>buildBatch({...raw,records:[raw.records[0],raw.records[0]]},"d",t),"duplicates rejected");
   await rejects(()=>buildBatch({...raw,expectedIds:["other"]},"d",t),"unexpected IDs rejected");
   await rejects(()=>buildBatch({...raw,records:[{...raw.records[0],measuredAt:t2}]},"d",t),"future measurement rejected");
-  await rejects(()=>buildBatch({...raw,records:[{...raw.records[0],market:{bad:NaN}}]},"d",t),"nonfinite values rejected");
+  await rejects(()=>buildBatch({...raw,records:[{...raw.records[0],market:{Key:raw.records[0].securityId,SyntheticBad:NaN}}]},"d",t),"nonfinite values rejected");
   let release;const events=[];const sent=[];
   const collector=createCollector({source:()=>new Promise(resolve=>{release=resolve}),send:async batch=>sent.push(batch),now:()=>t,newId:()=>"one",onEvent:e=>events.push(e)});
   const pending=collector.collectOnce();

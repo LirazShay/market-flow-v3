@@ -5,7 +5,7 @@ import { marketFields, allowUpgrade, handleBatch } from "./protocol.mjs";
 import { parsePage } from "./dashboard-core.mjs";
 
 const HOST = "127.0.0.1", PORT = 8765, MAX_BYTES = 4 * 1024 * 1024;
-const staticFiles = new Set(["collector.mjs","synthetic-source.mjs","websocket-sender.mjs","synthetic-client.mjs"]);
+const staticFiles = new Set(["contract.mjs","collector.mjs","synthetic-source.mjs","websocket-sender.mjs","synthetic-client.mjs"]);
 
 export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
   let lastError=null, readBusy=false;

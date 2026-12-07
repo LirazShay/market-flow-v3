@@ -25,3 +25,6 @@ Server contract: text JSON `{"version":1,"type":"persisted","batchId":"...","per
 `synthetic-client.mjs` exports `startSyntheticClient({count,onEvent})`, wiring the collector to the sender. Run from a local served module when the server exists. `stop()`, `resume()`, `state()` are available; no external site injection, bank session or browser security bypass.
 
 QA: 25 deterministic assertions executed on the same sender function with simulated socket/timer behavior. To repeat in Node.js 20+ run `node tests/websocket-sender.test.mjs` and `node tests/collector.test.mjs`. Native WebSocket, browser timing, collector integration module execution and database not yet tested. No Actions. See ../server/README.md for C04 local ingress and DuckDB adapter.
+
+## R01 review
+Shared synthetic validation is in contract.mjs, used by collector and server. Stop invalidates an acquisition that has not yet reached handoff; it does not undo a send already started. Synthetic extension fields are scalar and explicitly prefixed; unknown real market fields require a separate authorized-source review. See ../docs/task-01-review.md.
