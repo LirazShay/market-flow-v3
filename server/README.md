@@ -28,3 +28,7 @@ Dashboard now exposes `ingress` separately from persisted database rates. Valid 
 
 ## R05 final review
 All nine saved logic suites passed isolated re-execution (182 assertions); native tests and dependency installation still pending. Exact npm direct versions pinned. Follow ../docs/task-01-qa.md; do not report native acceptance without output.
+
+## SQL reference for AI and developers
+
+See [DuckDB schema and query guide](../docs/duckdb-ai-reference.md) for the complete physical and JSON field dictionary, provenance, null semantics and read-only query templates.
