@@ -1,8 +1,8 @@
-# Task 01 — browser collector, checkpoint C01
+# Task 01 — browser collector, checkpoint C02
 
-The collector is synthetic-only. No banking requests, credentials, account access, or WebSocket implementation are included. The next checkpoint adds a loopback WebSocket transport. A future authorized source adapter must supply only approved market data; never pass arbitrary account responses, headers, tokens, or cookies.
+The collector is synthetic-only. No banking requests, credentials, account access, are included. A loopback WebSocket transport is implemented for synthetic batches. A future authorized source adapter must supply only approved market data; never pass arbitrary account responses, headers, tokens, or cookies.
 
-`collector.mjs` provides an injected async source and sink, a 1000 ms target interval, non-overlap, explicit missing IDs, and error events. A skipped tick is not a measurement. Stopping cancels future ticks, not an in-flight handoff. The sink event is only handoff, not persistence confirmation. Transport retry (next checkpoint) must reuse the original immutable batch identity; new measurements must use new batch IDs.
+`collector.mjs` provides an injected async source and sink, a 1000 ms target interval, non-overlap, explicit missing IDs, and error events. A skipped tick is not a measurement. Stopping cancels future ticks, not an in-flight handoff. The sink event is only handoff, not persistence confirmation. Transport retry must reuse the original immutable batch identity; new measurements must use new batch IDs.
 
 Envelope v1: sourceKind (synthetic), batchId, collectedAt (UTC), expectedCount, receivedCount, missingIds, complete, records. Each record has measurementId derived from [batchId, securityId], securityId, optional securityName, measuredAt (UTC acquisition time supplied by source), market (original JSON field values), sourceTimes (original timestamp representations). No coercion of zero, null, empty or missing. Partial snapshots are transmitted as partial; invalid or duplicate IDs fail the cycle. Metadata from another source must not be presented as a fresh measurement; future authorized adapter requires separate timestamp provenance.
 
@@ -14,4 +14,14 @@ node tests/collector.test.mjs
 
 QA: 18 assertions executed on the same function definitions in the JavaScript tool isolate before committing. Node module execution and native browser timing were not executed. No Actions. No live source or DuckDB verification. 561 synthetic rows were assembled once (not a throughput benchmark).
 
-Next: implement local WebSocket sender with explicit delivery versus persistence state, bounded buffering and retry identity; keep synthetic mode. Then implement local server and DuckDB. TASK.md remains the scope authority.
+
+
+## C02 — loopback WebSocket sender
+
+Fixed endpoint: `ws://127.0.0.1:8765/ingest`. Only synthetic v1 envelopes accepted. Wire is the batch envelope with `type: "batch"` added. A single FIFO batch is outstanding; all unconfirmed serialized batches stay in RAM, including during reconnect. The sender copies each batch to an immutable string and retries that same string. Default retry delay 1 second; connection and acknowledgement deadline 5 seconds. Limits: 30 pending batches, 32 MiB conservative UTF-8 size bound total, 4 MiB bound per message. Overflow throws and emits an explicit event; existing queue retained. Collector continues to attempt its configured interval; rejected/overflow batches are not persisted and their loss is reported, not hidden. Stop retains the pending queue in RAM, cancels timers and closes the socket; resume retransmits it. Closing/reloading the page or browser crash loses RAM-only unconfirmed data. No durable client spool in this phase.
+
+Server contract: text JSON `{"version":1,"type":"persisted","batchId":"...","persistedCount":N}` only after verifying all N records exist durably (including identical retransmissions). Count equals receivedCount, not expectedCount. A `rejected` message with version and batchId pauses transport and retains the head for inspection; no automatic retry of explicit rejection. Wrong or malformed acknowledgements do not release a batch. Server must validate envelope, origin, loopback binding, input limits and payload identity; reject conflicting replay and acknowledge only after commit. No server implemented yet. The `sent` event means submitted to WebSocket, never durable; `persisted` means server acknowledgement, not independent DB verification.
+
+`synthetic-client.mjs` exports `startSyntheticClient({count,onEvent})`, wiring the collector to the sender. Run from a local served module when the server exists. `stop()`, `resume()`, `state()` are available; no external site injection, bank session or browser security bypass.
+
+QA: 25 deterministic assertions executed on the same sender function with simulated socket/timer behavior. To repeat in Node.js 20+ run `node tests/websocket-sender.test.mjs` and `node tests/collector.test.mjs`. Native WebSocket, browser timing, collector integration module execution and database not yet tested. No Actions. Next checkpoint: local server with bounded ingest, validation and actual persistence; no fake persistence ACK.
