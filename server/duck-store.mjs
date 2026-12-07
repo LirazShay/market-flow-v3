@@ -90,17 +90,18 @@ export async function openDuckStore(path="data/market.duckdb"){
         ${stamp("max(measured_at)")}, ${stamp("max(received_at)")}, ${stamp("max(stored_at)")} FROM market_data`);
       const [latest]=await query(`SELECT batch_id,received_count,expected_count,complete,CAST(missing_ids AS VARCHAR),${stamp("collected_at")}
         FROM market_data ORDER BY stored_at DESC,batch_id DESC LIMIT 1`);
-      const [[interval]]=await query(`WITH recent AS (
-        SELECT batch_id,max(collected_at) AS collected FROM market_data GROUP BY batch_id
-        ORDER BY collected DESC,batch_id DESC LIMIT 2
-      ), ranked AS (
-        SELECT batch_id,row_number() OVER (ORDER BY collected DESC,batch_id DESC) AS rn FROM recent
+      const [[interval]]=await query(`WITH first_batch AS (
+        SELECT batch_id FROM market_data ORDER BY collected_at DESC,batch_id DESC LIMIT 1
+      ), second_batch AS (
+        SELECT batch_id FROM market_data
+        WHERE batch_id NOT IN (SELECT batch_id FROM first_batch)
+        ORDER BY collected_at DESC,batch_id DESC LIMIT 1
       )
       SELECT CAST(median(epoch_ms(newer.measured_at)-epoch_ms(older.measured_at)) AS DOUBLE)
-      FROM ranked a JOIN market_data newer ON newer.batch_id=a.batch_id
-      JOIN ranked b ON b.rn=2
+      FROM first_batch a JOIN market_data newer ON newer.batch_id=a.batch_id
+      CROSS JOIN second_batch b
       JOIN market_data older ON older.batch_id=b.batch_id AND older.security_id=newer.security_id
-      WHERE a.rn=1 AND newer.measured_at>=older.measured_at`);
+      WHERE newer.measured_at>=older.measured_at`);
       const rows=await query(`SELECT measurement_id,batch_id,security_id,security_name,security_name_present,
         ${stamp("measured_at")},${stamp("collected_at")},${stamp("received_at")},${stamp("stored_at")},
         source_kind,CAST(market AS VARCHAR),CAST(source_times AS VARCHAR),complete,expected_count,received_count,

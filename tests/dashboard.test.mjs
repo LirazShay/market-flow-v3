@@ -14,7 +14,7 @@ function testDashboard({parsePage,mapDashboard,displayValue,marketColumns,params
   check(data.rows[0].securityNamePresent===false&&data.rows[0].sourceTimes.trade_time==="10:00"&&data.rows[0].batchHash==="hash","full stored metadata");
   check(displayValue(data.rows[0].market,"zero")==="0"&&displayValue(data.rows[0].market,"nil")==="null"&&displayValue(data.rows[0].market,"empty")==='""'&&displayValue(data.rows[0].market,"missing")==="חסר","four distinct values");
   check(marketColumns([...data.rows,{market:{Other:1}}]).includes("Other")&&marketColumns(data.rows).includes("SyntheticNew"),"dynamic market columns");
-  check(displayValue({x:"<img onerror=alert(1)>"},"x")==="<img onerror=alert(1)>","literal display string for textContent");
+  check(displayValue({x:"<img onerror=alert(1)>"},"x")===JSON.stringify("<img onerror=alert(1)>"),"literal display string for textContent");
   return checks;
 }
 const checks=testDashboard({parsePage,mapDashboard,displayValue,marketColumns,params:s=>new URLSearchParams(s)});

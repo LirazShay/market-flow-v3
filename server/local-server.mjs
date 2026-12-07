@@ -4,13 +4,14 @@ import { WebSocketServer } from "ws";
 import { marketFields, allowUpgrade, handleBatch } from "./protocol.mjs";
 import { parsePage } from "./dashboard-core.mjs";
 import {createIngressGate} from "./ingress-gate.mjs";
+import {createIngressMetrics} from "./ingress-metrics.mjs";
 
 const HOST = "127.0.0.1", PORT = 8765, MAX_BYTES = 4 * 1024 * 1024;
 const staticFiles = new Set(["contract.mjs","collector.mjs","synthetic-source.mjs","websocket-sender.mjs","synthetic-client.mjs"]);
 
 export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
   let lastError=null, readBusy=false, closing=false, closePromise;
-  const gate=createIngressGate();
+  const gate=createIngressGate(), ingress=createIngressMetrics();
   const connected=()=>[...wss.clients].filter(ws=>ws.readyState===1).length;
   const emit = event => {
     if(["ingest-error","socket-error","rejected"].includes(event.type))lastError={at:new Date().toISOString(),type:event.type,code:event.code??null,reason:event.reason??null};
@@ -39,12 +40,12 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       try{
         const result=await dashboard(page);
         res.setHeader("Content-Type","application/json; charset=utf-8");
-        res.end(JSON.stringify({...result,connected:connected(),lastError,readAt:new Date().toISOString()}));
+        res.end(JSON.stringify({...result,connected:connected(),lastError,ingress:ingress.snapshot(),readAt:new Date().toISOString()}));
       }catch{res.writeHead(503).end("Database read failed");}
       finally{readBusy=false;}
       return;
     }
-    const uiFiles={"/":["index.html","text/html"],"/dashboard.css":["dashboard.css","text/css"],"/dashboard.mjs":["dashboard.mjs","text/javascript"],"/display.mjs":["display.mjs","text/javascript"]};
+    const uiFiles={"/":["index.html","text/html"],"/dashboard.css":["dashboard.css","text/css"],"/dashboard.mjs":["dashboard.mjs","text/javascript"],"/display.mjs":["display.mjs","text/javascript"],"/refresh-controller.mjs":["refresh-controller.mjs","text/javascript"]};
     if(Object.hasOwn(uiFiles,req.url)){
       const [file,mime]=uiFiles[req.url];
       try{
@@ -81,7 +82,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       busy=true;
       const receivedAt=new Date().toISOString();
       try{
-        const result=await gate.run(()=>handleBatch(data.toString("utf8"),{marketFields,persist,maxBytes:MAX_BYTES,receivedAt}));
+        const result=await gate.run(()=>handleBatch(data.toString("utf8"),{marketFields,persist,maxBytes:MAX_BYTES,receivedAt,onValidated:ingress.observe}));
         if(result.close){emit({type:"ingest-error",code:result.close,reason:result.reason});if(ws.readyState===1)ws.close(result.close,result.reason);}
         else {emit({type:result.reply.type,batchId:result.reply.batchId,code:result.reply.code});if(ws.readyState===1)ws.send(JSON.stringify(result.reply));}
       }catch{emit({type:"ingest-error",code:1011});if(ws.readyState===1)ws.close(1011,"Internal failure");}

@@ -22,3 +22,6 @@ Run `npm run test:all` with dependencies installed and port 8765 free. The end-t
 
 ## R03 review
 The store verifies actual rows (including market JSON, source timestamps, and identity) before commit and on identical replay. A replay mismatch rejects the batch, never repairs or overwrites history. First receipt time is immutable. Queue limit four; ambiguous transaction initialization/rollback disables operations until restart. Native execution and readback cost remain unverified. See ../docs/task-01-review.md.
+
+## R04 review
+Dashboard now exposes `ingress` separately from persisted database rates. Valid messages processed by the ingress gate count including repeats (ten calendar-second buckets including current second; reset on restart/clock regression), not unique measurements. Last received group may differ from last stored group. History request failures retry the same page; metrics refresh separately, with stale warnings and 4-second HTTP timeout. SQL avoids grouping the whole history by batch, but scans and offset paging still have unmeasured cost. Native verification pending.
