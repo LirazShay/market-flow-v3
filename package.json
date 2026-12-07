@@ -8,9 +8,11 @@
   },
   "scripts": {
     "start": "node server/start.mjs",
-    "test": "node tests/collector.test.mjs && node tests/websocket-sender.test.mjs && node tests/server-protocol.test.mjs"
+    "test": "node tests/collector.test.mjs && node tests/websocket-sender.test.mjs && node tests/server-protocol.test.mjs && node tests/store-core.test.mjs",
+    "test:duckdb": "node tests/duck-store.integration.test.mjs"
   },
   "dependencies": {
-    "ws": "^8.18.3"
+    "ws": "^8.18.3",
+    "@duckdb/node-api": "2.0.1"
   }
 }

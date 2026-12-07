@@ -42,8 +42,9 @@ export function createLocalServer({persist=null, onEvent=event=>console.info("[M
       if(busy){ws.close(1008,"One outstanding batch only");return;}
       if(isBinary){ws.close(1003,"Text JSON only");return;}
       busy=true;
+      const receivedAt=new Date().toISOString();
       try{
-        const result=await handleBatch(data.toString("utf8"),{marketFields,persist,maxBytes:MAX_BYTES});
+        const result=await handleBatch(data.toString("utf8"),{marketFields,persist,maxBytes:MAX_BYTES,receivedAt});
         if(ws.readyState!==1)return;
         if(result.close){emit({type:"ingest-error",code:result.close,reason:result.reason});ws.close(result.close,result.reason);}
         else {ws.send(JSON.stringify(result.reply));emit({type:result.reply.type,batchId:result.reply.batchId});}

@@ -101,7 +101,7 @@ function validateBatch(batch, marketFields) {
   return batch;
 }
 
-async function handleBatch(wire,{marketFields,persist=null,maxBytes=4*1024*1024}){
+async function handleBatch(wire,{marketFields,persist=null,maxBytes=4*1024*1024,receivedAt=new Date().toISOString()}){
   if(typeof wire!=="string"||wire.length>maxBytes)return {close:1009,reason:"Invalid message size or type"};
   let batch;
   try{batch=JSON.parse(wire);}catch{return {close:1007,reason:"Invalid JSON"};}
@@ -109,11 +109,11 @@ async function handleBatch(wire,{marketFields,persist=null,maxBytes=4*1024*1024}
   try{validateBatch(batch,marketFields);}catch{return batchId?{reply:{version:1,type:"rejected",batchId,code:"INVALID_BATCH"}}:{close:1008,reason:"Invalid batch"};}
   if(!persist)return {close:1013,reason:"Storage not ready"};
   try{
-    const result=await persist(batch);
+    const result=await persist(batch,{receivedAt});
     if(result?.committed!==true||result.persistedCount!==batch.receivedCount)return {close:1011,reason:"Storage confirmation invalid"};
     return {reply:{version:1,type:"persisted",batchId,persistedCount:result.persistedCount}};
   }catch(error){
-    if(error?.code==="BATCH_CONFLICT")return {reply:{version:1,type:"rejected",batchId,code:"BATCH_CONFLICT"}};
+    if(["BATCH_CONFLICT","EMPTY_BATCH"].includes(error?.code))return {reply:{version:1,type:"rejected",batchId,code:error.code}};
     return {close:1011,reason:"Storage failed"};
   }
 }
