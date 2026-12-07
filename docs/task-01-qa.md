@@ -10,7 +10,7 @@ Direct versions pinned to npm releases confirmed on 2026-12-07: ws 8.23.1, @duck
 
 ## Run locally (Windows)
 
-1. Obtain branch feature/task-01-local-ingestion through GitHub.
+1. Obtain the synthetic test version from main after the authorized merge.
 2. Use Node.js 22 or newer supported LTS. In the repository root run:
    ```sh
    npm install
@@ -32,4 +32,4 @@ Direct versions pinned to npm releases confirmed on 2026-12-07: ws 8.23.1, @duck
 | Authorized live source | Not implemented; permission, compatibility, source rate unverified |
 | Manual browser and user acceptance | Pending |
 
-No further features or review loops before evidence. No Actions or prolonged tests. No merge to main while the documented gate is open. TASK.md is the scope authority.
+No further features or review loops before evidence. No Actions or prolonged tests. User explicitly authorized merging the synthetic implementation to main for local testing on 2026-12-07. This supersedes the earlier hold on merging, not the native acceptance gate. Merge is not evidence of passing native QA or live-source readiness. TASK.md is the scope authority.
