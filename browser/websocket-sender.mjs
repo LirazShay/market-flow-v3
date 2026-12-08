@@ -66,26 +66,31 @@ function createWebSocketSender({
   function stop(){running=false;clearRetry();detach();emit({type:"stopped",...state()});}
   function enqueue(batch){
     if(!running)throw Error("Transport is stopped");
-    let wire,bytes;
+    let wire,bytes,id,count;
     try{
       exact(batch,["version","sourceKind","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
       const envelope={type:"batch",...batch};
       // An injected validator may add restrictions, never remove the source contract.
       validateBatch(envelope,marketFields,sourceKind);
-      if(validate!==validateBatch)validate(envelope,marketFields,sourceKind);
       if(envelope.receivedCount===0)throw Error("Empty measurement batch");
       wire=JSON.stringify(envelope);bytes=utf8Bytes(wire);
-    }catch(error){droppedBatches++;emit({type:"invalid-batch",reason:String(error?.message??error),...state()});throw error;}
-    const prior=queue.find(item=>item.id===batch.batchId);
+      // Optional validation sees a detached copy, never the payload that will be queued.
+      const snapshot=JSON.parse(wire);
+      validateBatch(snapshot,marketFields,sourceKind);
+      id=snapshot.batchId;count=snapshot.receivedCount;
+      if(validate!==validateBatch)validate(snapshot,marketFields,sourceKind);
+      if(!running)throw Error("Transport stopped during validation");
+    }catch(error){droppedBatches++;emit({type:"invalid-batch",reason:sourceKind==="synthetic"?String(error?.message??error):"Invalid market batch",...state()});throw error;}
+    const prior=queue.find(item=>item.id===id);
     if(prior){
-      if(prior.wire!==wire){droppedBatches++;emit({type:"invalid-batch",batchId:batch.batchId,reason:"Batch identifier collision",...state()});throw Error("Batch identifier collision");}
+      if(prior.wire!==wire){droppedBatches++;emit({type:"invalid-batch",batchId:id,reason:"Batch identifier collision",...state()});throw Error("Batch identifier collision");}
       return {queued:true,duplicate:true};
     }
     if(bytes>maxMessageBytes||queue.length>=maxBatches||pendingBytes+bytes>maxBytes){
-      droppedBatches++;emit({type:"overflow",batchId:batch.batchId,reason:"queue or message limit exceeded",...state()});throw Error("Transport queue full or batch too large; batch not accepted");
+      droppedBatches++;emit({type:"overflow",batchId:id,reason:"queue or message limit exceeded",...state()});throw Error("Transport queue full or batch too large; batch not accepted");
     }
-    queue.push({id:batch.batchId,count:batch.receivedCount,wire,bytes});pendingBytes+=bytes;
-    emit({type:"queued",batchId:batch.batchId,...state()});pump();return {queued:true,duplicate:false};
+    queue.push({id,count,wire,bytes});pendingBytes+=bytes;
+    emit({type:"queued",batchId:id,...state()});pump();return {queued:true,duplicate:false};
   }
   return {start,stop,enqueue,state};
 }

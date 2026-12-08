@@ -11,12 +11,14 @@ async function handleBatch(wire,{marketFields,sourceKind="synthetic",persist=nul
   try{batch=JSON.parse(wire);}catch{return {close:1007,reason:"Invalid JSON"};}
   const batchId=typeof batch?.batchId==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(batch.batchId)?batch.batchId:null;
   try{validateBatch(batch,marketFields,sourceKind);}catch{return batchId?{reply:receipt({type:"rejected",batchId,code:"INVALID_BATCH"})}:{close:1008,reason:"Invalid batch"};}
-  try{onValidated(batch,receivedAt);}catch{}
-  if(batch.receivedCount===0)return {reply:receipt({type:"rejected",batchId,code:"EMPTY_BATCH"})};
+  const expectedCount=batch.receivedCount;
+  // Telemetry is an observer, not an input to persistence.
+  try{onValidated(JSON.parse(wire),receivedAt);}catch{}
+  if(expectedCount===0)return {reply:receipt({type:"rejected",batchId,code:"EMPTY_BATCH"})};
   if(!persist)return {close:1013,reason:"Storage not ready"};
   try{
     const result=await persist(batch,{receivedAt});
-    if(result?.committed!==true||result.persistedCount!==batch.receivedCount)return {close:1011,reason:"Storage confirmation invalid"};
+    if(result?.committed!==true||result.persistedCount!==expectedCount)return {close:1011,reason:"Storage confirmation invalid"};
     return {reply:receipt({type:"persisted",batchId,persistedCount:result.persistedCount})};
   }catch(error){
     if(["BATCH_CONFLICT","EMPTY_BATCH"].includes(error?.code))return {reply:receipt({type:"rejected",batchId,code:error.code})};
