@@ -2,7 +2,7 @@
 
 Date: 2026-12-08. Base main: 7ebe8c3a198d79cf75a677812ac41ed7209aa6e3.
 Development branch: feature/task-02-market-source.
-Checkpoint: T02-S17_TARGETED_FIXES_VERIFIED. Next: S18 final regression; live source remains blocked.
+Checkpoint: T02-S18_FINAL_LOGIC_REGRESSION_VERIFIED_NATIVE_PENDING. Next: S19 delivery docs; live source remains blocked.
 
 ## Fixed outcome
 Retain the existing synthetic source and add an authorized, read-only market-data source for Leumi, with a bookmarklet as the intended browser entry point where supported and authorized. Target one acquisition per second, transfer via WebSocket to a loopback-only server on the same computer, preserve measurements in DuckDB, and choose the source in the existing local dashboard. No trading, account information, credentials, security bypass, ranking, new research engine or MCP. Use the existing documentation; no separate repeated source feasibility research stage. Actual permissions, browser compatibility and achievable cadence remain acceptance conditions, not assumed facts. The final deliverable is the working system, not this plan.
@@ -204,3 +204,36 @@ S17 scope: implement R16-01 bounded expansion and regression, R16-02 warning, A0
 ## S17 — targeted corrections (2026-12-08)
 Implemented R16-01: exact UTF-8 size preflight for the expanded bulk JSON row array, default and hard maximum 16 MiB. Counts repeated missing_ids mathematically and serializes only individual rows with an empty missing_ids placeholder; rejects BATCH_TOO_LARGE before opening a transaction. Protocol returns explicit rejection, sender retains the batch and pauses per existing policy. No changes to stored schema or existing history; this is a serialized-payload limit, not a bound on total memory, query cost or old historical rows. R16-02: conditional beforeunload listener and visible pending warning; removes listener on confirmed empty queue. Stop still pauses sending and retains RAM queue; warning is best effort, not durable recovery. A07 corrected rate and transaction timestamp labels; A08 labeled details as snapshot. Error events show rejection code. No external source access or production source enablement.
 67 isolated assertions passed (imports/exports stripped, fake sockets/DB/DOM): source-storage-review.test.mjs 12; source-transport-review.test.mjs 12; source-pipeline-review.test.mjs 15; storage-budget.test.mjs 8; source-dashboard-view-review.test.mjs 20. Budget test covers exact byte boundary, Unicode, representative 561 partial batch, 10,000 total / 5,000 received within wire cap, rejection before transaction, unchanged history and replay. Native browser and DuckDB tests remain unexecuted; no Actions or merge. Next S18 final regression, then S19 documentation, S20 delivery decision without claiming live integration.
+
+
+## S18 — final logic regression (2026-12-08)
+Tested exact S17 commit b52cb43cbb0581cec6d6dcbc307798d6c519d4ee. All 21 suites registered in package.json's npm test were individually re-executed in isolated JavaScript with actual module/test bodies and imports/exports stripped; mocks/injected dependencies for timers, sockets, DB and DOM, URLSearchParams and structuredClone shims where required. This is not a native Node npm invocation or actual module-resolution test. All 409 PASS assertions, zero suite failures.
+
+| Suite | Passed assertions |
+|---|---:|
+| collector.test.mjs | 18 |
+| websocket-sender.test.mjs | 25 |
+| server-protocol.test.mjs | 27 |
+| contract-review.test.mjs | 20 |
+| transport-review.test.mjs | 22 |
+| source-contract-smoke.test.mjs | 17 |
+| source-contract-review.test.mjs | 59 |
+| source-collector-smoke.test.mjs | 19 |
+| collector-lifecycle-review.test.mjs | 20 |
+| source-transport-smoke.test.mjs | 18 |
+| source-transport-review.test.mjs | 12 |
+| store-core.test.mjs | 18 |
+| storage-review.test.mjs | 18 |
+| source-store-smoke.test.mjs | 14 |
+| source-storage-review.test.mjs | 12 |
+| source-pipeline-review.test.mjs | 15 |
+| storage-budget.test.mjs | 8 |
+| dashboard.test.mjs | 17 |
+| dashboard-review.test.mjs | 17 |
+| source-dashboard-smoke.test.mjs | 13 |
+| source-dashboard-view-review.test.mjs | 20 |
+| Total | 409 |
+
+All three native integration scripts (duck-store.integration.test.mjs, source-duck-store.integration.test.mjs, end-to-end.integration.test.mjs) parsed successfully after removing imports/exports and substituting import.meta.url for syntax-only parsing. They were NOT executed. No native browser, dependency install, actual SQL, HTTP/WS, reopen or performance result is established. No Actions or prolonged tests.
+
+Acceptance remains partial: shared pipeline, source-scoped storage and source view logic pass isolated regression; production ingress and startup remain synthetic-only. A01 supported authorized external adapter and production ingress absent; A02 actual native acceptance pending. No new application changes needed based on these runs; no user DB touched, no merge. S19 next: update existing installation and SQL reference documentation, with accurate source status, safe local QA and outstanding blockers; S20 delivery decision. No new architecture or extra simulation system.
