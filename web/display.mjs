@@ -7,4 +7,8 @@ function displayValue(object,key){
 }
 
 function marketColumns(rows){return [...new Set(rows.flatMap(row=>Object.keys(row.market)))].sort();}
-export {displayValue,marketColumns};
+function requireSourceView(data,sourceKind){
+  if(!data||data.sourceKind!==sourceKind||!Array.isArray(data.rows)||data.rows.some(r=>r?.sourceKind!==sourceKind))throw Error("Source response mismatch");
+  return data;
+}
+export {displayValue,marketColumns,requireSourceView};

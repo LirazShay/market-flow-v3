@@ -1,12 +1,13 @@
 import {startSyntheticClient} from "/browser/synthetic-client.mjs";
-import {displayValue,marketColumns} from "/display.mjs";
+import {displayValue,marketColumns,requireSourceView} from "/display.mjs";
 import {createRefreshController} from "/refresh-controller.mjs";
 const $=id=>document.getElementById(id);
 const put=(id,value)=>{$(id).textContent=value??"—";};
-let client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false;
+let selectedSource="synthetic",client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false;
 function errors(){
-  const all=[readFailed?"קריאה ממסד הנתונים נכשלה; הערכים המוצגים עשויים להיות ישנים.":null,clientFailure,serverFailure].filter(Boolean);
+  const all=[readFailed?"קריאה ממסד הנתונים נכשלה; הערכים המוצגים עשויים להיות ישנים.":null,serverFailure].filter(Boolean);
   $("error").hidden=!all.length;put("error",all.join("\n"));
+  $("collector-error").hidden=!clientFailure;put("collector-error",clientFailure);
 }
 function controls(){
   $("start").disabled=!!client;$("count").disabled=!!client;
@@ -24,7 +25,9 @@ $("stop").onclick=()=>{client?.stop();controls();};
 $("resume").onclick=()=>{client?.resume();controls();};
 function cell(tag,value){const node=document.createElement(tag);node.textContent=String(value??"—");return node;}
 function renderMetrics(data,meta){
-  put("connection",data.connected?"מחובר":"מנותק");
+  const active=data.ingressSourceKind===selectedSource;
+  put("source-status",active?"מקור הקליטה המוגדר: "+sourceLabel(selectedSource):"תצוגת היסטוריה בלבד — מקור הקליטה המוגדר: "+sourceLabel(data.ingressSourceKind));
+  put("connection",active?(data.connected?"מחובר":"מנותק"):"קליטה לא מופעלת");
   put("total",data.total);put("coverage",data.last?data.last.receivedCount+" / "+data.last.expectedCount:"—");
   put("receive-rate",data.receivedRate.toFixed(1));put("store-rate",data.storedRate.toFixed(1));
   put("interval",data.measurementIntervalMs===null?"—":data.measurementIntervalMs.toFixed(0));
@@ -37,13 +40,13 @@ function renderMetrics(data,meta){
 }
 function renderRows(data){
   offset=data.offset;
-  const key=JSON.stringify([data.offset,data.limit,data.rows]);
+  const key=JSON.stringify([selectedSource,data.offset,data.limit,data.rows]);
   if(key!==tableKey){
   const cols=marketColumns(data.rows),head=document.createElement("tr");
   for(const key of ["נייר","שם","זמן מדידה","זמן קליטה","זמן שמירה","פרטים",...cols])head.append(cell("th",key));
   $("head").replaceChildren(head);
   const rows=data.rows.map(r=>{const tr=document.createElement("tr");for(const v of [r.securityId,r.securityNamePresent?(r.securityName??"null"):"חסר",r.measuredAt,r.receivedAt,r.storedAt])tr.append(cell("td",v));
-    const td=document.createElement("td"),button=document.createElement("button");button.textContent="פרטים";button.onclick=()=>{$("detail").hidden=false;$("detail").open=true;put("raw",JSON.stringify(r,null,2));};td.append(button);tr.append(td);
+    const td=document.createElement("td"),button=document.createElement("button");button.textContent="פרטים";button.onclick=()=>{if(r.sourceKind!==selectedSource)return;$("detail").hidden=false;$("detail").open=true;put("raw",JSON.stringify(r,null,2));};td.append(button);tr.append(td);
     for(const key of cols){const td=cell("td",displayValue(r.market,key));td.title=td.textContent;tr.append(td);}return tr;});
   $("body").replaceChildren(...rows);tableKey=key;
   }
@@ -52,16 +55,29 @@ function renderRows(data){
   nextDisabled=BigInt(offset+data.rows.length)>=BigInt(data.total)||data.rows.length===0;
 }
 const controller=createRefreshController({
-  request:async({limit,offset})=>{
-    const response=await fetch("/api/dashboard?limit="+limit+"&offset="+offset,{cache:"no-store",signal:AbortSignal.timeout(4000)});
+  request:async({limit,offset,sourceKind})=>{
+    const response=await fetch("/api/dashboard?limit="+limit+"&offset="+offset+"&sourceKind="+encodeURIComponent(sourceKind),{cache:"no-store",signal:AbortSignal.timeout(4000)});
     if(!response.ok)throw Error("HTTP "+response.status);
-    return response.json();
+    return requireSourceView(await response.json(),sourceKind);
   },
-  onData:(data,meta)=>{renderMetrics(data,meta);if(meta.table)renderRows(data);readFailed=false;errors();controls();},
-  onError:(error,meta)=>{readFailed=true;put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");if(meta.table){tableFailed=true;put("table-status","טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},
+  onData:(data,meta)=>{if(meta.sourceKind!==selectedSource)return;renderMetrics(data,meta);if(meta.table)renderRows(data);readFailed=false;errors();controls();},
+  onError:(error,meta)=>{if(meta.sourceKind!==selectedSource)return;readFailed=true;put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");if(meta.table){tableFailed=true;put("table-status","טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},
   onBusy:busy=>{$("prev").disabled=busy||offset===0;$("next").disabled=busy||tableFailed||nextDisabled;}
 });
 let nextDisabled=true;
+function sourceLabel(kind){return kind==="synthetic"?"סימולטור":kind==="leumi"?"לאומי":"לא ידוע";}
+function clearSourceView(){
+  offset=0;tableKey=null;tableFailed=false;nextDisabled=true;readFailed=false;serverFailure=null;
+  for(const id of ["connection","total","coverage","ingress-rate","receive-rate","store-rate","interval","measured","received","stored","ingress-last","ingress-count","missing","page"])put(id,null);
+  $("head").replaceChildren();$("body").replaceChildren();$("detail").hidden=true;$("detail").open=false;put("raw","");
+  $("prev").disabled=true;$("next").disabled=true;
+  put("history-title","היסטוריית מדידות — "+sourceLabel(selectedSource));put("source-status","טוען מצב מקור");
+  put("read-status","טוען מדדים למקור הנבחר");put("table-status","טוען היסטוריה למקור הנבחר");errors();
+}
+$("source-kind").onchange=()=>{
+  const next=$("source-kind").value;if(next===selectedSource)return;
+  selectedSource=next;clearSourceView();controller.selectSource(next,Number($("limit").value));
+};
 function navigate(target){controller.navigate(target,Number($("limit").value));}
 $("latest").onclick=()=>navigate(0);
 $("prev").onclick=()=>navigate(Math.max(0,offset-Number($("limit").value)));

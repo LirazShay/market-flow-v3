@@ -1,0 +1,30 @@
+import {createRefreshController} from "../web/refresh-controller.mjs";
+import {requireSourceView} from "../web/display.mjs";
+async function sourceDashboardSmoke(){
+  const checks=[];const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
+  const requests=[],views=[],errors=[];
+  const c=createRefreshController({request:page=>new Promise((resolve,reject)=>requests.push({page,resolve,reject})),onData:(d,m)=>views.push({d,m}),onError:(e,m)=>errors.push({e,m})});
+  const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
+  const data=sourceKind=>({sourceKind,rows:[{sourceKind}]});
+  void c.refresh();check(requests[0].page.sourceKind==="synthetic","legacy default source");
+  c.selectSource("leumi",50);check(c.state().sourceKind==="leumi"&&c.state().offset===0&&c.state().limit===50,"selection resets page");
+  requests[0].resolve(data("synthetic"));await flush();
+  check(views.length===0&&requests[1].page.sourceKind==="leumi"&&requests[1].page.offset===0,"late prior source response ignored");
+  requests[1].resolve(data("leumi"));await flush();
+  check(views[0].m.sourceKind==="leumi"&&views[0].m.table,"selected source rendered");
+  c.navigate(50);requests[2].resolve(data("leumi"));await flush();
+  void c.refresh();check(requests[3].page.sourceKind==="leumi"&&requests[3].page.offset===0&&requests[3].page.limit===1,"historical metrics request retains source");
+  c.selectSource("synthetic");requests[3].reject(Error("old request failed"));await flush();
+  check(errors.length===0&&requests[4].page.sourceKind==="synthetic"&&requests[4].page.offset===0,"late error ignored and fresh source requested");
+  requests[4].reject(Error("current failure"));await flush();check(errors.length===1&&errors[0].m.sourceKind==="synthetic"&&c.state().needsTable,"current failure scoped");
+  void c.refresh();requests[5].resolve(data("synthetic"));await flush();check(views.at(-1).m.sourceKind==="synthetic"&&!c.state().needsTable,"recovery for selected source");
+  const throws=fn=>{try{fn();return false;}catch{return true;}};
+  check(throws(()=>c.selectSource("unknown"))&&c.state().sourceKind==="synthetic","invalid selection leaves current source");
+  check(requireSourceView(data("leumi"),"leumi").sourceKind==="leumi","matching response accepted");
+  check(throws(()=>requireSourceView(data("synthetic"),"leumi")),"wrong response rejected");
+  check(throws(()=>requireSourceView({sourceKind:"leumi",rows:[{sourceKind:"synthetic"}]},"leumi")),"mixed rows rejected");
+  check(throws(()=>requireSourceView({sourceKind:"leumi"},"leumi")),"missing rows rejected");
+  return checks;
+}
+const checks=await sourceDashboardSmoke();
+for(const label of checks)console.log("PASS",label);
