@@ -2,7 +2,7 @@
 
 Date: 2026-12-08. Base main: 7ebe8c3a198d79cf75a677812ac41ed7209aa6e3.
 Development branch: feature/task-02-market-source.
-Checkpoint: T02-S12_DASHBOARD_SOURCE_VIEW_VERIFIED. Next: S13 dashboard QA only.
+Checkpoint: T02-S13_DASHBOARD_QA_VERIFIED_BROWSER_PENDING. Next: S14 end-to-end acceptance evidence review.
 
 ## Fixed outcome
 Retain the existing synthetic source and add an authorized, read-only market-data source for Leumi, with a bookmarklet as the intended browser entry point where supported and authorized. Target one acquisition per second, transfer via WebSocket to a loopback-only server on the same computer, preserve measurements in DuckDB, and choose the source in the existing local dashboard. No trading, account information, credentials, security bypass, ranking, new research engine or MCP. Use the existing documentation; no separate repeated source feasibility research stage. Actual permissions, browser compatibility and achievable cadence remain acceptance conditions, not assumed facts. The final deliverable is the working system, not this plan.
@@ -146,3 +146,8 @@ Remaining integration gaps: (1) supported external source adapter/bookmarklet an
 ## S12 — dashboard source selection (2026-12-08)
 Added RTL source view selector, explicit separate synthetic collection controls and status explaining additional source is history-only. Selection changes read filter, not collector or pending queue. Reset page, detail, table, metrics and view-specific errors immediately. Refresh controller includes source in every table/metrics request and revision; stale results/errors ignored. UI checks response source and every row before rendering; server returns configured ingress source independently from selected source and suppresses unrelated telemetry as in S09. Synthetic collection failures are shown in their own panel rather than attributed to selected view. No new live source or connection policy.
 47 isolated logic assertions passed: dashboard-review.test.mjs 17; dashboard.test.mjs 17; source-dashboard-smoke.test.mjs 13; imports/exports stripped, simple URLSearchParams shim. Dashboard module syntax and 36 HTML IDs statically checked, no actual DOM/browser/native server execution. S13 deeper UI regression and lifecycle review next. No merge or production source enablement.
+
+
+## S13 — dashboard review and corrections (2026-12-08)
+Reviewed actual dashboard rendering and lifecycle. Corrected wrong-page responses and unrelated live telemetry being accepted, stale detached detail callbacks after switching away/back, misleading previous-page error after a source reset, unhandled resume errors, stopped-client control state and page bounds. Added source/page response validation before rendering. Extracted existing DOM setup into mountDashboard with injectable document/fetch/scheduler/client for tests; production auto-mount and routes unchanged, imports relative to same routes. No new UI mode. 
+64 isolated JS assertions passed (dashboard-review.test.mjs 17; dashboard.test.mjs 17; source-dashboard-smoke.test.mjs 13; source-dashboard-view-review.test.mjs 17). New suite exercises actual UI handlers with fake DOM elements, fetch promises, collector state and timer; no real browser, CSS layout, native server or DuckDB execution. Source view does not stop/resume/recreate collector or discard queue. External source remains history-only and no actual adapter/authorized ingress implemented. No merge. Next S14 acceptance evidence, preserve distinction between native and mock results.

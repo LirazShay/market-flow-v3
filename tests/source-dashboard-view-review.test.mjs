@@ -1,0 +1,47 @@
+import {mountDashboard} from "../web/dashboard.mjs";
+import {requireSourceView} from "../web/display.mjs";
+async function reviewDashboardView(){
+  const checks=[];const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
+  function element(){return {textContent:"",value:"",hidden:false,disabled:false,open:false,children:[],append(...x){this.children.push(...x);},replaceChildren(...x){this.children=x;}};}
+  const els=new Map();const get=id=>{if(!els.has(id))els.set(id,element());return els.get(id);};
+  const document={getElementById:get,createElement:()=>element()};
+  get("count").value="561";get("limit").value="25";get("source-kind").value="synthetic";
+  const requests=[];let tick,stops=0,resumes=0,starts=0,running=true,failResume=false;
+  const client={state:()=>({running,pendingBatches:3,confirmedBatches:2,droppedBatches:0}),stop(){stops++;running=false;},resume(){resumes++;if(failResume)throw Error("resume");running=true;}};
+  mountDashboard({document,fetch:url=>new Promise((resolve,reject)=>requests.push({url,resolve,reject})),schedule:fn=>tick=fn,timeoutSignal:()=>undefined,startClient:({onEvent})=>{starts++;onEvent({type:"overflow"});return client;}});
+  const flush=async()=>{for(let i=0;i<14;i++)await Promise.resolve();};
+  const payload=(kind,over={})=>({sourceKind:kind,ingressSourceKind:"synthetic",connected:kind==="synthetic"?1:0,ingress:kind==="synthetic"?{rowsPerSecond:1,last:null}:null,lastError:null,total:"26",receivedRate:1,storedRate:1,measurementIntervalMs:1000,last:null,readAt:"fixture",offset:0,limit:25,rows:[{sourceKind:kind,securityId:kind==="synthetic"?"SYN-0001":"123456",market:{Key:kind,Rate:0}}],...over});
+  const reply=(i,data)=>requests[i].resolve({ok:true,json:async()=>data});
+  const select=kind=>{get("source-kind").value=kind;get("source-kind").onchange();};
+  reply(0,payload("synthetic"));await flush();
+  check(get("body").children.length===1&&get("total").textContent==="26","initial table rendered");
+  const oldButton=get("body").children[0].children[5].children[0];oldButton.onclick();
+  check(!get("detail").hidden&&get("raw").textContent.includes("SYN-0001"),"row detail opens");
+  get("start").onclick();check(starts===1&&get("queue").textContent.includes("3"),"collector queue shown");
+  tick();select("leumi");
+  check(get("body").children.length===0&&get("detail").hidden&&get("raw").textContent===""&&get("total").textContent==="—","switch clears all visible prior source data");
+  check(stops===0&&resumes===0&&get("queue").textContent.includes("3"),"switch does not touch collector or queue");
+  reply(1,payload("synthetic"));await flush();
+  check(get("body").children.length===0&&requests[2].url.includes("sourceKind=leumi"),"stale response ignored");
+  requests[2].reject(Error("offline"));await flush();
+  check(get("table-status").textContent.includes("אין נתונים מוצגים")&&!get("error").hidden,"failure after switch reports empty not previous page");
+  check(!get("collector-error").hidden,"collector failure stays separate");
+  tick();reply(3,payload("leumi"));await flush();
+  check(get("body").children.length===1&&get("connection").textContent==="קליטה לא מופעלת"&&get("error").hidden,"history-only source recovery");
+  get("next").onclick();check(requests[4].url.includes("offset=25"),"page navigation source scoped");
+  reply(4,payload("leumi",{offset:25}));await flush();
+  check(get("prev").disabled===false&&get("next").disabled===true,"last page controls");
+  tick();check(requests[5].url.includes("limit=1")&&requests[5].url.includes("sourceKind=leumi"),"frozen history reads scoped metrics");
+  select("synthetic");reply(5,payload("leumi",{limit:1}));await flush();reply(6,payload("synthetic"));await flush();
+  oldButton.onclick();check(get("detail").hidden,"detached old detail handler cannot reopen after switching back");
+  tick();reply(7,payload("synthetic",{offset:25}));await flush();
+  check(!get("error").hidden&&get("body").children.length===1,"wrong page response rejected before rendering");
+  select("leumi");reply(8,payload("leumi",{connected:1}));await flush();
+  check(!get("error").hidden&&get("body").children.length===0,"foreign ingress telemetry not rendered");
+  get("stop").onclick();failResume=true;get("resume").onclick();
+  check(stops===1&&resumes===1&&!get("collector-error").hidden&&get("queue").textContent.includes("3"),"resume failure preserves queue and reports separately");
+  check(starts===1,"no implicit collector restart");
+  return checks;
+}
+const checks=await reviewDashboardView();
+for(const label of checks)console.log("PASS",label);

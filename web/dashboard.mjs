@@ -1,9 +1,10 @@
-import {startSyntheticClient} from "/browser/synthetic-client.mjs";
-import {displayValue,marketColumns,requireSourceView} from "/display.mjs";
-import {createRefreshController} from "/refresh-controller.mjs";
+import {startSyntheticClient} from "../browser/synthetic-client.mjs";
+import {displayValue,marketColumns,requireSourceView} from "./display.mjs";
+import {createRefreshController} from "./refresh-controller.mjs";
+function mountDashboard({document,fetch,schedule=setInterval,startClient=startSyntheticClient,timeoutSignal=()=>AbortSignal.timeout(4000)}){
 const $=id=>document.getElementById(id);
 const put=(id,value)=>{$(id).textContent=value??"—";};
-let selectedSource="synthetic",client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false;
+let selectedSource="synthetic",client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false,viewRevision=0;
 function errors(){
   const all=[readFailed?"קריאה ממסד הנתונים נכשלה; הערכים המוצגים עשויים להיות ישנים.":null,serverFailure].filter(Boolean);
   $("error").hidden=!all.length;put("error",all.join("\n"));
@@ -11,7 +12,7 @@ function errors(){
 }
 function controls(){
   $("start").disabled=!!client;$("count").disabled=!!client;
-  $("stop").disabled=!client;
+  $("stop").disabled=!client||!client.state().running;
   $("resume").disabled=!client||client.state().running;
   if(client){const s=client.state();put("queue","תור מקומי: "+s.pendingBatches+" | אישורים: "+s.confirmedBatches+" | נדחו לפני שידור: "+s.droppedBatches);}
 }
@@ -20,9 +21,9 @@ function onEvent(e){
   if(["error","invalid-batch","overflow","rejected","disconnected","skipped","cancelled"].includes(e.type))clientFailure="אירוע משדר אחרון: "+e.type+" "+(e.reason??e.message??"");
   errors();controls();
 }
-$("start").onclick=()=>{const count=Number($("count").value);if(!Number.isInteger(count)||count<1||count>10000){clientFailure="יש להזין מספר שלם בין 1 ל־10000";errors();return;}try{client=startSyntheticClient({count,onEvent});controls();}catch{clientFailure="הפעלת משדר נכשלה";errors();}};
+$("start").onclick=()=>{const count=Number($("count").value);if(!Number.isInteger(count)||count<1||count>10000){clientFailure="יש להזין מספר שלם בין 1 ל־10000";errors();return;}try{clientFailure=null;client=startClient({count,onEvent});errors();controls();}catch{clientFailure="הפעלת משדר נכשלה";errors();}};
 $("stop").onclick=()=>{client?.stop();controls();};
-$("resume").onclick=()=>{client?.resume();controls();};
+$("resume").onclick=()=>{try{client?.resume();}catch{clientFailure="חידוש האיסוף נכשל";errors();}controls();};
 function cell(tag,value){const node=document.createElement(tag);node.textContent=String(value??"—");return node;}
 function renderMetrics(data,meta){
   const active=data.ingressSourceKind===selectedSource;
@@ -42,11 +43,12 @@ function renderRows(data){
   offset=data.offset;
   const key=JSON.stringify([selectedSource,data.offset,data.limit,data.rows]);
   if(key!==tableKey){
+  const revision=++viewRevision;
   const cols=marketColumns(data.rows),head=document.createElement("tr");
   for(const key of ["נייר","שם","זמן מדידה","זמן קליטה","זמן שמירה","פרטים",...cols])head.append(cell("th",key));
   $("head").replaceChildren(head);
   const rows=data.rows.map(r=>{const tr=document.createElement("tr");for(const v of [r.securityId,r.securityNamePresent?(r.securityName??"null"):"חסר",r.measuredAt,r.receivedAt,r.storedAt])tr.append(cell("td",v));
-    const td=document.createElement("td"),button=document.createElement("button");button.textContent="פרטים";button.onclick=()=>{if(r.sourceKind!==selectedSource)return;$("detail").hidden=false;$("detail").open=true;put("raw",JSON.stringify(r,null,2));};td.append(button);tr.append(td);
+    const td=document.createElement("td"),button=document.createElement("button");button.textContent="פרטים";button.onclick=()=>{if(revision!==viewRevision||r.sourceKind!==selectedSource)return;$("detail").hidden=false;$("detail").open=true;put("raw",JSON.stringify(r,null,2));};td.append(button);tr.append(td);
     for(const key of cols){const td=cell("td",displayValue(r.market,key));td.title=td.textContent;tr.append(td);}return tr;});
   $("body").replaceChildren(...rows);tableKey=key;
   }
@@ -56,18 +58,18 @@ function renderRows(data){
 }
 const controller=createRefreshController({
   request:async({limit,offset,sourceKind})=>{
-    const response=await fetch("/api/dashboard?limit="+limit+"&offset="+offset+"&sourceKind="+encodeURIComponent(sourceKind),{cache:"no-store",signal:AbortSignal.timeout(4000)});
+    const response=await fetch("/api/dashboard?limit="+limit+"&offset="+offset+"&sourceKind="+encodeURIComponent(sourceKind),{cache:"no-store",signal:timeoutSignal()});
     if(!response.ok)throw Error("HTTP "+response.status);
-    return requireSourceView(await response.json(),sourceKind);
+    return requireSourceView(await response.json(),sourceKind,{limit,offset});
   },
   onData:(data,meta)=>{if(meta.sourceKind!==selectedSource)return;renderMetrics(data,meta);if(meta.table)renderRows(data);readFailed=false;errors();controls();},
-  onError:(error,meta)=>{if(meta.sourceKind!==selectedSource)return;readFailed=true;put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");if(meta.table){tableFailed=true;put("table-status","טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},
+  onError:(error,meta)=>{if(meta.sourceKind!==selectedSource)return;readFailed=true;put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");put("source-status","מצב מקור לא ידוע — הקריאה נכשלה");if(meta.table){tableFailed=true;put("table-status",tableKey===null?"טעינת העמוד נכשלה; אין נתונים מוצגים":"טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},
   onBusy:busy=>{$("prev").disabled=busy||offset===0;$("next").disabled=busy||tableFailed||nextDisabled;}
 });
 let nextDisabled=true;
 function sourceLabel(kind){return kind==="synthetic"?"סימולטור":kind==="leumi"?"לאומי":"לא ידוע";}
 function clearSourceView(){
-  offset=0;tableKey=null;tableFailed=false;nextDisabled=true;readFailed=false;serverFailure=null;
+  viewRevision++;offset=0;tableKey=null;tableFailed=false;nextDisabled=true;readFailed=false;serverFailure=null;
   for(const id of ["connection","total","coverage","ingress-rate","receive-rate","store-rate","interval","measured","received","stored","ingress-last","ingress-count","missing","page"])put(id,null);
   $("head").replaceChildren();$("body").replaceChildren();$("detail").hidden=true;$("detail").open=false;put("raw","");
   $("prev").disabled=true;$("next").disabled=true;
@@ -76,6 +78,7 @@ function clearSourceView(){
 }
 $("source-kind").onchange=()=>{
   const next=$("source-kind").value;if(next===selectedSource)return;
+  if(next!=="synthetic"&&next!=="leumi"){$("source-kind").value=selectedSource;return;}
   selectedSource=next;clearSourceView();controller.selectSource(next,Number($("limit").value));
 };
 function navigate(target){controller.navigate(target,Number($("limit").value));}
@@ -84,4 +87,8 @@ $("prev").onclick=()=>navigate(Math.max(0,offset-Number($("limit").value)));
 $("next").onclick=()=>navigate(offset+Number($("limit").value));
 $("reload").onclick=()=>navigate(controller.state().offset);
 $("limit").onchange=()=>navigate(0);
-void controller.refresh();setInterval(controller.refresh,1000);
+void controller.refresh();schedule(controller.refresh,1000);
+}
+if(typeof document!=="undefined")mountDashboard({document,fetch});
+export {mountDashboard};
+
