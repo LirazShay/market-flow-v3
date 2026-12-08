@@ -1,22 +1,25 @@
-import {exact,validateBatch} from "./contract.mjs";
+import {exact,validateBatch,marketFields,requireSourceKind} from "./contract.mjs";
 
 function utf8Bytes(text){
   let size=0;for(const ch of text){const cp=ch.codePointAt(0);size+=cp<=0x7f?1:cp<=0x7ff?2:cp<=0xffff?3:4;}return size;
 }
 
 function createWebSocketSender({
-  socketFactory=url=>new WebSocket(url),onEvent=()=>{},
+  sourceKind="synthetic",socketFactory,onEvent=()=>{},
   schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),
   retryMs=1000,timeoutMs=5000,maxBatches=30,maxBytes=32*1024*1024,maxMessageBytes=4*1024*1024,
   validate=validateBatch
 }={}){
+  requireSourceKind(sourceKind);
+  if(socketFactory===undefined&&sourceKind==="synthetic")socketFactory=url=>new WebSocket(url);
+  if(typeof socketFactory!=="function"||typeof validate!=="function")throw TypeError("Explicit transport required for additional source");
   const url="ws://127.0.0.1:8765/ingest";
   for(const n of [retryMs,timeoutMs,maxBatches,maxBytes,maxMessageBytes])if(!Number.isSafeInteger(n)||n<1)throw TypeError("Invalid transport limit");
   if(retryMs<100||retryMs>2147483647||timeoutMs>2147483647||maxMessageBytes>maxBytes||maxMessageBytes>4*1024*1024)throw TypeError("Invalid retry or size limit");
   let running=false,socket=null,connected=false,awaiting=false,deadline=null,retry=null,pendingBytes=0,confirmedBatches=0,rejectedBatches=0,droppedBatches=0;
   const queue=[];
   function emit(e){try{onEvent(e);}catch{}}
-  function state(){return {running,connected,awaiting,pendingBatches:queue.length,pendingBytes,confirmedBatches,rejectedBatches,droppedBatches,headBatchId:queue[0]?.id??null};}
+  function state(){return {sourceKind,running,connected,awaiting,pendingBatches:queue.length,pendingBytes,confirmedBatches,rejectedBatches,droppedBatches,headBatchId:queue[0]?.id??null};}
   function clearDeadline(){if(deadline){cancel(deadline.id);deadline=null;}}
   function clearRetry(){if(retry){cancel(retry.id);retry=null;}}
   function detach(){clearDeadline();const old=socket;socket=null;connected=false;awaiting=false;if(old){try{old.close();}catch{}}}
@@ -40,7 +43,7 @@ function createWebSocketSender({
     let reply;
     try{if(typeof e.data!=="string"||utf8Bytes(e.data)>4096)throw Error("Invalid reply");reply=JSON.parse(e.data);}catch{later("invalid acknowledgement");return;}
     const head=queue[0];
-    if(!awaiting||!head||!reply||reply.version!==1||reply.batchId!==head.id){later("unexpected acknowledgement");return;}
+    if(!awaiting||!head||!reply||reply.version!==1||reply.batchId!==head.id||(sourceKind!=="synthetic"?reply.sourceKind!==sourceKind:Object.hasOwn(reply,"sourceKind")&&reply.sourceKind!==sourceKind)){later("unexpected acknowledgement");return;}
     if(reply.type==="rejected"){
       rejectedBatches++;stop();
       emit({type:"rejected",batchId:head.id,code:typeof reply.code==="string"&&/^[A-Z_]{1,64}$/.test(reply.code)?reply.code:"REJECTED",reason:"server rejected batch; retained for inspection",...state()});return;
@@ -66,7 +69,10 @@ function createWebSocketSender({
     let wire,bytes;
     try{
       exact(batch,["version","sourceKind","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
-      const envelope={type:"batch",...batch};validate(envelope);
+      const envelope={type:"batch",...batch};
+      // An injected validator may add restrictions, never remove the source contract.
+      validateBatch(envelope,marketFields,sourceKind);
+      if(validate!==validateBatch)validate(envelope,marketFields,sourceKind);
       if(envelope.receivedCount===0)throw Error("Empty measurement batch");
       wire=JSON.stringify(envelope);bytes=utf8Bytes(wire);
     }catch(error){droppedBatches++;emit({type:"invalid-batch",reason:String(error?.message??error),...state()});throw error;}

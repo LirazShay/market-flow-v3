@@ -7,6 +7,8 @@ import {createIngressGate} from "./ingress-gate.mjs";
 import {createIngressMetrics} from "./ingress-metrics.mjs";
 
 const HOST = "127.0.0.1", PORT = 8765, MAX_BYTES = 4 * 1024 * 1024;
+// Bound by the current same-origin ingress policy, not by the client payload.
+const INGRESS_SOURCE = "synthetic";
 const staticFiles = new Set(["contract.mjs","collector.mjs","synthetic-source.mjs","websocket-sender.mjs","synthetic-client.mjs"]);
 
 export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
@@ -25,7 +27,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
     if(req.method!=="GET"){res.writeHead(405).end();return;}
     if(req.url==="/health"){
       res.setHeader("Content-Type","application/json");
-      res.end(JSON.stringify({service:"market-flow-v3",sourceKind:"synthetic",storageConfigured:typeof persist==="function",connected:connected()}));
+      res.end(JSON.stringify({service:"market-flow-v3",sourceKind:INGRESS_SOURCE,storageConfigured:typeof persist==="function",connected:connected()}));
       return;
     }
 
@@ -82,7 +84,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       busy=true;
       const receivedAt=new Date().toISOString();
       try{
-        const result=await gate.run(()=>handleBatch(data.toString("utf8"),{marketFields,persist,maxBytes:MAX_BYTES,receivedAt,onValidated:ingress.observe}));
+        const result=await gate.run(()=>handleBatch(data.toString("utf8"),{marketFields,sourceKind:INGRESS_SOURCE,persist,maxBytes:MAX_BYTES,receivedAt,onValidated:ingress.observe}));
         if(result.close){emit({type:"ingest-error",code:result.close,reason:result.reason});if(ws.readyState===1)ws.close(result.close,result.reason);}
         else {emit({type:result.reply.type,batchId:result.reply.batchId,code:result.reply.code});if(ws.readyState===1)ws.send(JSON.stringify(result.reply));}
       }catch{emit({type:"ingest-error",code:1011});if(ws.readyState===1)ws.close(1011,"Internal failure");}
