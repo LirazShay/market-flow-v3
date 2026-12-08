@@ -1,5 +1,7 @@
+import {requireSourceKind} from "../browser/contract.mjs";
+
 function parsePage(q){
-  if([...q.keys()].some(k=>k!=="limit"&&k!=="offset")||q.getAll("limit").length>1||q.getAll("offset").length>1)throw Error("Invalid page parameters");
+  if([...q.keys()].some(k=>k!=="limit"&&k!=="offset"&&k!=="sourceKind")||q.getAll("limit").length>1||q.getAll("offset").length>1||q.getAll("sourceKind").length>1)throw Error("Invalid page parameters");
   function integer(key,fallback,min,max){
     const raw=q.get(key);
     if(raw===null)return fallback;
@@ -8,7 +10,8 @@ function parsePage(q){
     if(!Number.isSafeInteger(n)||n<min||n>max)throw Error("Invalid "+key);
     return n;
   }
-  return {limit:integer("limit",25,1,100),offset:integer("offset",0,0,Number.MAX_SAFE_INTEGER-100)};
+  const kind=q.get("sourceKind");
+  return {limit:integer("limit",25,1,100),offset:integer("offset",0,0,Number.MAX_SAFE_INTEGER-100),...(kind===null?{}:{sourceKind:requireSourceKind(kind)})};
 }
 
 function mapDashboard(summary,latest,interval,rows,page){

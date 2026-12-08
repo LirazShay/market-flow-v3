@@ -9,7 +9,7 @@ async function reviewStore({createStore,matchesStoredRows}){
     let rows=[],tx=null,fail="",calls=[],release;
     const db={
       async begin(){calls.push("begin");if(fail==="begin")throw Error("begin");tx=clone(rows);},
-      async lookup(id){return clone((tx??rows).filter(x=>x.batch_id===id));},
+      async lookup(id,sourceKind){return clone((tx??rows).filter(x=>x.batch_id===id&&x.source_kind===sourceKind));},
       async insert(input){calls.push("insert");tx.push(...clone(input).map(x=>({...x,stored_at:s})));if(fail==="wrong")tx.at(-1).market.zero=99;if(fail==="short")tx.pop();if(fail==="insert"||fail==="rollback")throw Error("insert");},
       async commit(){calls.push("commit");if(fail==="commit")throw Error("commit");rows=tx;tx=null;},
       async rollback(){calls.push("rollback");tx=null;if(fail==="rollback")throw Error("rollback");},

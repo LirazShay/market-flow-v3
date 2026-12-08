@@ -6,7 +6,7 @@ async function testStore(createStore,canonical){
   let committed=[],pending=null,fail="",events=[];
   const db={
     async begin(){events.push("begin");pending=committed.slice();},
-    async lookup(id){return (pending??committed).filter(r=>r.batch_id===id);},
+    async lookup(id,sourceKind){return (pending??committed).filter(r=>r.batch_id===id&&r.source_kind===sourceKind);},
     async insert(rows){events.push("insert");pending.push(...rows.map(r=>({...r,stored_at:"2026-01-01T10:00:03.000Z"})));if(fail==="insert")throw Error("insert");if(fail==="short")pending.pop();},
     async commit(){events.push("commit");if(fail==="commit")throw Error("commit");committed=pending;pending=null;},
     async rollback(){events.push("rollback");pending=null;if(fail==="rollback")throw Error("rollback");},

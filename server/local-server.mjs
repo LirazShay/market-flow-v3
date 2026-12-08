@@ -42,7 +42,8 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       try{
         const result=await dashboard(page);
         res.setHeader("Content-Type","application/json; charset=utf-8");
-        res.end(JSON.stringify({...result,connected:connected(),lastError,ingress:ingress.snapshot(),readAt:new Date().toISOString()}));
+        const selected=page.sourceKind??"synthetic", active=selected===INGRESS_SOURCE;
+        res.end(JSON.stringify({...result,sourceKind:selected,connected:active?connected():0,lastError:active?lastError:null,ingress:active?ingress.snapshot():null,readAt:new Date().toISOString()}));
       }catch{res.writeHead(503).end("Database read failed");}
       finally{readBusy=false;}
       return;
