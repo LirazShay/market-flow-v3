@@ -10,12 +10,16 @@ function matchesStoredRows(expected,actual,{replay=false}={}){
   if(!Array.isArray(actual)||actual.length!==expected.length)return false;
   const byId=new Map(actual.map(r=>[r.measurement_id,r]));
   if(byId.size!==actual.length)return false;
+  let firstReceipt=null,firstStored=null;
   for(const row of expected){
     const stored=byId.get(row.measurement_id);if(!stored)return false;
     const {stored_at,received_at,...content}=stored;
     const {received_at:receipt,...wanted}=row;
     if(![stored_at,received_at].every(t=>typeof t==="string"&&Number.isFinite(Date.parse(t))&&new Date(t).toISOString()===t))return false;
     if(!replay&&received_at!==receipt)return false;
+    // Every row in a batch is inserted by one transaction with one receipt time.
+    if(firstReceipt===null){firstReceipt=received_at;firstStored=stored_at;}
+    else if(received_at!==firstReceipt||stored_at!==firstStored)return false;
     if(canonical(content)!==canonical(wanted))return false;
   }
   return true;
