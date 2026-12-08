@@ -2,7 +2,7 @@
 
 Date: 2026-12-08. Base main: 7ebe8c3a198d79cf75a677812ac41ed7209aa6e3.
 Development branch: feature/task-02-market-source.
-Checkpoint: T02-S01_PLAN_RECORDED. Next: S02 design review only.
+Checkpoint: T02-S02_DESIGN_REVIEWED. Next: S03 shared source contract only.
 
 ## Fixed outcome
 Retain the existing synthetic source and add an authorized, read-only market-data source for Leumi, with a bookmarklet as the intended browser entry point where supported and authorized. Target one acquisition per second, transfer via WebSocket to a loopback-only server on the same computer, preserve measurements in DuckDB, and choose the source in the existing local dashboard. No trading, account information, credentials, security bypass, ranking, new research engine or MCP. Use the existing documentation; no separate repeated source feasibility research stage. Actual permissions, browser compatibility and achievable cadence remain acceptance conditions, not assumed facts. The final deliverable is the working system, not this plan.
@@ -50,3 +50,42 @@ Existing synthetic workflow works; source selection is explicit; permitted marke
 
 ## Checkpoint S01
 Plan only, no application changes or new test execution. Next S02 review the design against actual code, particularly source boundary, source-filtered SQL and pending batch switching. Do not implement S03 in the same segment.
+
+
+## S02 — design self-review (2026-12-08)
+
+Re-read contract, collector, sender, protocol, server, ingress metrics, store, SQL reads, dashboard mapping and refresh controller at S01 commit 1b24273fb05e42fa564741d8449f51a61281c242. Review is static; no application code or execution in S02. The following decisions refine S01, not expand the task.
+
+| Finding in existing implementation | Decision | Owner stage |
+|---|---|---|
+| Validator and batch builder hardcode synthetic source, IDs and names | Keep v1 envelope, introduce explicit per-source rules; default existing APIs to synthetic for compatibility | S03–S04 |
+| Primary key is measurement_id and replay lookup uses batch_id alone | Preserve legacy synthetic identity format; use a distinct source-qualified identity for additional source; lookup and compare by (source_kind,batch_id), not batch alone; no destructive migration | S03, S09–S10 |
+| Origin check accepts only the local dashboard; one socket alone does not prove source identity | Preserve current local boundary; additional supported source must be explicitly authorized, and declared source must match trusted connection context. Unknown origin, invalid context or mismatched batch fail closed. No wildcard origin, browser security bypass or bank session data | S07–S08 |
+| Sender validates queue but does not pin a source; stop leaves pending data in RAM | Pin each sender to its source; retain immutable retransmissions; stop collection then drain confirmed batches before intentional source switch. If not possible, retain pending work or clearly block switch; report unavoidable page-close loss. Never reinterpret queue contents under a new source | S05–S08, S12–S13 |
+| Dashboard SQL aggregates all rows; ingress metrics and last error are global | Scope every dashboard query (including both interval subqueries, joins, history and counts), ingress counters and errors to selected source; default old calls to synthetic. Keep viewing selection distinct from active collector state | S09–S13 |
+| Dashboard refresh revision tracks offset/limit only | Include selected source in request/revision; reset offset and old detail/table state on source switch; ignore stale responses. Disconnected history remains available | S12–S13 |
+| Timer skips if previous source cycle still running | Keep non-overlap, bounded cancellation/deadline, explicit skipped/error reporting, distinguish actual observation interval from timer target and source update age. No invented samples; no attempts to exceed permitted rates | S05–S06 |
+| Existing docs contain historical market samples, not an official access grant | Build/test source-neutral fixture pipeline, with an authorized provider boundary. Any real bookmarklet/source connection requires supported access, permission, and browser policy compatibility; no private endpoint/session automation or workarounds in absence of that evidence. Fixture results never constitute real-source proof | S05, S07, S14, S19 |
+
+### Contract decisions for S03
+- Retain existing synthetic v1 behavior, including measurement identity JSON([batchId,securityId]), name validation, fields, extensions, array bounds and UTC timestamps. Do not change historical rows.
+- Shared envelope remains sourceKind, batchId, collectedAt, expectedCount, receivedCount, missingIds, complete, records (plus type/version as today). Source-specific dispatch must reject unknown kinds; default synthetic behavior must not loosen existing tests.
+- Additional market-data shape must use explicitly approved market-only fields and per-field types/limits; do not accept arbitrary response objects, account identifiers, credentials, headers or opaque blobs. Security IDs are canonical strings, with no lossy numerical conversion; names optional and only from authorized market metadata. Source timestamps remain original strings/null with matching provenance; measuredAt is acquisition time, not exchange time. No inference of sub-minute update precision.
+- Keep the existing 17-column physical schema unless later native evidence shows a necessary change. Preserve null vs missing vs zero vs empty, safe numeric values, partial coverage and immutable batch identity. Separate source-key namespace for additional source avoids collisions with legacy two-element JSON IDs.
+- Test provider-shaped fixtures only in disposable test databases or isolated mock stores, never persist them into the normal user history as live observations. Runtime source availability must not be inferred from schema support. No third production mode required.
+
+### Lifecycle and failure acceptance
+| Scenario | Required behavior |
+|---|---|
+| Same values in a new observation | New record, distinct observation identity |
+| Same batch replay, ACK lost | Original rows/times unchanged, same durable count |
+| Same batch identifier from another source | Distinct namespace and source-scoped lookup; never update other source |
+| Incomplete/empty acquisition | Explicit missing coverage; empty batch not a successful stored measurement |
+| Source error/slow response | Show error or skipped cycle; do not fabricate fresh observations |
+| Unauthorized source or mismatched batch | Reject before storage |
+| Switching while pending data exists | Do not silently discard, relabel or mix queued data |
+| Late dashboard response after switch | Ignore; no cross-source stale rows/metrics |
+| Restart/disconnect | Previously committed history remains viewable; RAM-only unconfirmed data limitation disclosed |
+
+### Review conclusion
+No additional tables, server, research stage or framework required. Prioritize contract implementation now; implement and verify a fixture vertical slice before broader UI work. Source selection is a display filter and an explicit collection control, not permission to access an external service. Native baseline and permitted real-source acceptance remain open; these are not reasons to claim success or bypass access controls. S03 next, no implementation in S02.
