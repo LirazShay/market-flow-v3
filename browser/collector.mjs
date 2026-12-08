@@ -17,31 +17,67 @@ function buildBatch(snapshot,batchId,collectedAt,sourceKind="synthetic"){
   return {version:1,sourceKind,batchId,collectedAt,expectedCount:expectedIds.length,receivedCount:records.length,missingIds,complete:missingIds.length===0,records};
 }
 
-function createCollector({source,send,sourceKind="synthetic",now=()=>new Date().toISOString(),newId=()=>crypto.randomUUID(),onEvent=()=>{},intervalMs=1000,schedule=(fn,ms)=>setInterval(fn,ms),cancel=id=>clearInterval(id)}){
+function createCollector({
+  source,send,sourceKind="synthetic",now=()=>new Date().toISOString(),newId=()=>crypto.randomUUID(),
+  onEvent=()=>{},intervalMs=1000,schedule=(fn,ms)=>setInterval(fn,ms),cancel=id=>clearInterval(id),
+  acquisitionTimeoutMs=10000,scheduleDeadline=(fn,ms)=>setTimeout(fn,ms),cancelDeadline=id=>clearTimeout(id),
+  makeAbort=()=>typeof AbortController==="function"?new AbortController():null
+}){
   requireSourceKind(sourceKind);
-  if(typeof source!=="function"||typeof send!=="function"||!Number.isSafeInteger(intervalMs)||intervalMs<1000||intervalMs>2147483647)throw TypeError("Invalid collector configuration");
-  let busy=false,timer=null,generation=0;
+  if(typeof source!=="function"||typeof send!=="function"||!Number.isSafeInteger(intervalMs)||intervalMs<1000||intervalMs>2147483647||
+    !Number.isSafeInteger(acquisitionTimeoutMs)||acquisitionTimeoutMs<1||acquisitionTimeoutMs>2147483647)
+    throw TypeError("Invalid collector configuration");
+  let active=null,timer=null;
   function emit(e){try{onEvent(e);}catch{}}
+  function clearDeadline(cycle){
+    const deadline=cycle.deadline;cycle.deadline=null;
+    if(deadline!==null)cancelDeadline(deadline.id);
+  }
+  function abort(cycle){try{cycle.controller?.abort();}catch{}}
+  function cancelled(cycle,batchId){
+    if(cycle.cancelled&&!cycle.expired)emit({type:"cancelled",batchId,reason:"collector stopped during acquisition"});
+    return null;
+  }
   async function collectOnce(){
-    if(busy){emit({type:"skipped",reason:"previous cycle active"});return null;}
-    busy=true;const cycle=generation;let batchId;
+    if(active){emit({type:"skipped",reason:active.expired?"previous acquisition timed out and has not settled":"previous cycle active"});return null;}
+    const cycle={cancelled:false,expired:false,phase:"acquiring",deadline:null,controller:null};
+    active=cycle;let batchId;
     try{
-      batchId=requireBatchId(newId());const snapshot=await source();
-      if(cycle!==generation){emit({type:"cancelled",batchId,reason:"collector stopped during acquisition"});return null;}
+      batchId=requireBatchId(newId());
+      cycle.controller=makeAbort();
+      const deadline={id:null};cycle.deadline=deadline;
+      deadline.id=scheduleDeadline(()=>{
+        if(active!==cycle||cycle.deadline!==deadline||cycle.cancelled||cycle.phase!=="acquiring")return;
+        cycle.deadline=null;cycle.expired=true;
+        // Keep the cycle occupied until the source settles, even if it ignores cancellation.
+        emit({type:"error",batchId,code:"ACQUISITION_TIMEOUT",message:"Acquisition deadline exceeded; waiting for source to settle"});
+        abort(cycle);
+      },acquisitionTimeoutMs);
+      const snapshot=await source({signal:cycle.controller?.signal});
+      clearDeadline(cycle);
+      if(cycle.cancelled||cycle.expired)return cancelled(cycle,batchId);
       const batch=buildBatch(snapshot,batchId,now(),sourceKind);
+      cycle.phase="handoff";
       await send(batch);
       emit({type:"handed-off",batchId,receivedCount:batch.receivedCount,missingIds:batch.missingIds});
       return batch;
     }catch(error){
-      // Never echo arbitrary provider errors into UI/logs for the additional source.
+      if(cycle.phase==="acquiring"&&(cycle.cancelled||cycle.expired))return cancelled(cycle,batchId);
       const safeError=sourceKind==="synthetic"?error:new Error("Market collection or handoff failed");
       emit({type:"error",batchId,message:String(safeError?.message??safeError)});throw safeError;
-    }
-    finally{busy=false;}
+    }finally{clearDeadline(cycle);active=null;}
   }
-  function tick(){void collectOnce().catch(()=>{});}
-  function start(){if(timer!==null)return;timer=schedule(tick,intervalMs);tick();}
-  function stop(){generation++;if(timer!==null){cancel(timer);timer=null;}}
+  function start(){
+    if(timer!==null)return;
+    const token={id:null};timer=token;
+    const tick=()=>{if(timer===token)void collectOnce().catch(()=>{});};
+    try{token.id=schedule(tick,intervalMs);}catch(error){timer=null;throw error;}
+    tick();
+  }
+  function stop(){
+    const token=timer;timer=null;if(token!==null)cancel(token.id);
+    if(active?.phase==="acquiring"){active.cancelled=true;clearDeadline(active);abort(active);}
+  }
   return {collectOnce,start,stop};
 }
 // Shared browser lifecycle. A caller must supply its own source and transport factory.
@@ -57,8 +93,13 @@ function createSourceClient({sourceKind="synthetic",collectorFactory=createColle
   }});
   collector=collectorFactory({sourceKind,source,send:batch=>sender.enqueue(batch),onEvent:emit});
   function resume(){
-    rejected=false;sender.start();
-    if(!rejected)collector.start();
+    rejected=false;
+    try{sender.start();if(!rejected)collector.start();}
+    catch(error){
+      try{collector.stop();}catch{}
+      try{sender.stop();}catch{}
+      throw error;
+    }
   }
   resume();
   return {stop(){collector.stop();sender.stop();},resume,state:()=>sender.state()};
