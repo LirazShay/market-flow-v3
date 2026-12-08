@@ -7,6 +7,7 @@ import {fileURLToPath} from "node:url";
 import {setTimeout as sleep} from "node:timers/promises";
 import WebSocket from "ws";
 import {DuckDBInstance} from "@duckdb/node-api";
+import {openDuckStore} from "../server/duck-store.mjs";
 import {createCollector,buildBatch} from "../browser/collector.mjs";
 import {createSyntheticSource,fields} from "../browser/synthetic-source.mjs";
 import {createWebSocketSender} from "../browser/websocket-sender.mjs";
@@ -159,6 +160,36 @@ try{
   assert.equal((await json("/api/dashboard")).total,"2246");
   await disconnectRaw();
   console.log("PASS independent DuckDB count, process restart and replay");
+  // Additional-source history is invented and confined to this temporary test DB.
+  await stopServer();
+  const t="2026-01-01T10:00:01.000Z",id="123456";
+  const fixture={type:"batch",...buildBatch({expectedIds:[id],records:[{securityId:id,measuredAt:t,
+    market:{Key:id,LastKnownRate:100},sourceTimes:{}}]},replay.batchId,t,"leumi")};
+  const fixtureStore=await openDuckStore(path,{allowedSources:["synthetic","leumi"]});
+  try{assert.equal((await fixtureStore.persist(fixture)).persistedCount,1);}finally{await fixtureStore.close();}
+  await startServer();
+  const syntheticView=await json("/api/dashboard?sourceKind=synthetic&limit=25&offset=0");
+  assert.equal(syntheticView.total,"2246");assert.equal(syntheticView.sourceKind,"synthetic");
+  assert.ok(syntheticView.rows.every(row=>row.sourceKind==="synthetic"));
+  const other=await json("/api/dashboard?sourceKind=leumi&limit=25&offset=0");
+  assert.equal(other.sourceKind,"leumi");assert.equal(other.ingressSourceKind,"synthetic");
+  assert.equal(other.total,"1");assert.equal(other.rows.length,1);
+  assert.equal(other.rows[0].measurementId,fixture.records[0].measurementId);
+  assert.equal(other.rows[0].market.LastKnownRate,100);
+  assert.equal(other.measurementIntervalMs,null);assert.equal(other.connected,0);
+  assert.equal(other.ingress,null);assert.equal(other.lastError,null);
+  for(const query of ["sourceKind=unknown","sourceKind=leumi&sourceKind=synthetic","sourceKind="]){
+    assert.equal((await fetch(base+"/api/dashboard?"+query,{signal:AbortSignal.timeout(3000)})).status,400);
+  }
+  const local=await connectRaw();
+  assert.equal((await roundTrip(local,fixture)).code,"INVALID_BATCH");
+  const activeView=await json("/api/dashboard?sourceKind=synthetic");
+  const inactiveView=await json("/api/dashboard?sourceKind=leumi");
+  assert.equal(activeView.connected,1);assert.equal(activeView.lastError.code,"INVALID_BATCH");
+  assert.equal(inactiveView.connected,0);assert.equal(inactiveView.lastError,null);assert.equal(inactiveView.ingress,null);
+  assert.equal(activeView.total,"2246");assert.equal(inactiveView.total,"1");
+  await disconnectRaw();
+  console.log("PASS source-scoped HTTP reads and inactive telemetry, with disposable history and production ingress denial");
   console.log("PASS synthetic end-to-end smoke test");
 }finally{
   collector?.stop();sender?.stop();
