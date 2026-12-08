@@ -1,7 +1,7 @@
 import {startSyntheticClient} from "../browser/synthetic-client.mjs";
 import {displayValue,marketColumns,requireSourceView} from "./display.mjs";
 import {createRefreshController} from "./refresh-controller.mjs";
-function mountDashboard({document,fetch,schedule=setInterval,startClient=startSyntheticClient,timeoutSignal=()=>AbortSignal.timeout(4000)}){
+function mountDashboard({document,fetch,schedule=setInterval,startClient=startSyntheticClient,timeoutSignal=()=>AbortSignal.timeout(4000),eventTarget=typeof window==="undefined"?null:window}){
 const $=id=>document.getElementById(id);
 const put=(id,value)=>{$(id).textContent=value??"—";};
 let selectedSource="synthetic",client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false,viewRevision=0;
@@ -10,14 +10,23 @@ function errors(){
   $("error").hidden=!all.length;put("error",all.join("\n"));
   $("collector-error").hidden=!clientFailure;put("collector-error",clientFailure);
 }
+let leaveWarning=false;
+function warnBeforeLeave(event){if((client?.state().pendingBatches??0)>0){event.preventDefault();event.returnValue="";}}
 function controls(){
   $("start").disabled=!!client;$("count").disabled=!!client;
   $("stop").disabled=!client||!client.state().running;
   $("resume").disabled=!client||client.state().running;
-  if(client){const s=client.state();put("queue","תור מקומי: "+s.pendingBatches+" | אישורים: "+s.confirmedBatches+" | נדחו לפני שידור: "+s.droppedBatches);}
+  const s=client?.state(),pending=(s?.pendingBatches??0)>0;
+  if(s)put("queue","אצוות ללא אישור: "+s.pendingBatches+" | אצוות שאושרו: "+s.confirmedBatches+" | לא התקבלו לתור: "+s.droppedBatches);
+  $("pending-warning").hidden=!pending;
+  if(pending!==leaveWarning){
+    if(pending)eventTarget?.addEventListener("beforeunload",warnBeforeLeave);
+    else eventTarget?.removeEventListener("beforeunload",warnBeforeLeave);
+    leaveWarning=pending;
+  }
 }
 function onEvent(e){
-  put("client-event",e.type+(e.reason?" — "+e.reason:"")+(e.message?" — "+e.message:""));
+  put("client-event",e.type+(e.code?" ("+e.code+")":"")+(e.reason?" — "+e.reason:"")+(e.message?" — "+e.message:""));
   if(["error","invalid-batch","overflow","rejected","disconnected","skipped","cancelled"].includes(e.type))clientFailure="אירוע משדר אחרון: "+e.type+" "+(e.reason??e.message??"");
   errors();controls();
 }

@@ -21,7 +21,7 @@ async function handleBatch(wire,{marketFields,sourceKind="synthetic",persist=nul
     if(result?.committed!==true||result.persistedCount!==expectedCount)return {close:1011,reason:"Storage confirmation invalid"};
     return {reply:receipt({type:"persisted",batchId,persistedCount:result.persistedCount})};
   }catch(error){
-    if(["BATCH_CONFLICT","EMPTY_BATCH"].includes(error?.code))return {reply:receipt({type:"rejected",batchId,code:error.code})};
+    if(["BATCH_CONFLICT","EMPTY_BATCH","BATCH_TOO_LARGE"].includes(error?.code))return {reply:receipt({type:"rejected",batchId,code:error.code})};
     return {close:1011,reason:"Storage failed"};
   }
 }

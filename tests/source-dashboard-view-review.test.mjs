@@ -6,9 +6,9 @@ async function reviewDashboardView(){
   const els=new Map();const get=id=>{if(!els.has(id))els.set(id,element());return els.get(id);};
   const document={getElementById:get,createElement:()=>element()};
   get("count").value="561";get("limit").value="25";get("source-kind").value="synthetic";
-  const requests=[];let tick,stops=0,resumes=0,starts=0,running=true,failResume=false;
-  const client={state:()=>({running,pendingBatches:3,confirmedBatches:2,droppedBatches:0}),stop(){stops++;running=false;},resume(){resumes++;if(failResume)throw Error("resume");running=true;}};
-  mountDashboard({document,fetch:url=>new Promise((resolve,reject)=>requests.push({url,resolve,reject})),schedule:fn=>tick=fn,timeoutSignal:()=>undefined,startClient:({onEvent})=>{starts++;onEvent({type:"overflow"});return client;}});
+  const requests=[];let tick,stops=0,resumes=0,starts=0,running=true,failResume=false,pending=3,listener=null,clientEvent;
+  const client={state:()=>({running,pendingBatches:pending,confirmedBatches:2,droppedBatches:0}),stop(){stops++;running=false;},resume(){resumes++;if(failResume)throw Error("resume");running=true;}};
+  mountDashboard({document,eventTarget:{addEventListener(k,fn){if(k==="beforeunload")listener=fn;},removeEventListener(k,fn){if(k==="beforeunload"&&listener===fn)listener=null;}},fetch:url=>new Promise((resolve,reject)=>requests.push({url,resolve,reject})),schedule:fn=>tick=fn,timeoutSignal:()=>undefined,startClient:({onEvent})=>{starts++;clientEvent=onEvent;onEvent({type:"overflow"});return client;}});
   const flush=async()=>{for(let i=0;i<14;i++)await Promise.resolve();};
   const payload=(kind,over={})=>({sourceKind:kind,ingressSourceKind:"synthetic",connected:kind==="synthetic"?1:0,ingress:kind==="synthetic"?{rowsPerSecond:1,last:null}:null,lastError:null,total:"26",receivedRate:1,storedRate:1,measurementIntervalMs:1000,last:null,readAt:"fixture",offset:0,limit:25,rows:[{sourceKind:kind,securityId:kind==="synthetic"?"SYN-0001":"123456",market:{Key:kind,Rate:0}}],...over});
   const reply=(i,data)=>requests[i].resolve({ok:true,json:async()=>data});
@@ -41,6 +41,9 @@ async function reviewDashboardView(){
   get("stop").onclick();failResume=true;get("resume").onclick();
   check(stops===1&&resumes===1&&!get("collector-error").hidden&&get("queue").textContent.includes("3"),"resume failure preserves queue and reports separately");
   check(starts===1,"no implicit collector restart");
+  check(typeof listener==="function"&&!get("pending-warning").hidden,"pending queue installs warning even when stopped");
+  let prevented=false;const event={preventDefault(){prevented=true;}};listener(event);check(prevented&&event.returnValue==="","navigation warning requests browser confirmation");
+  pending=0;clientEvent({type:"persisted"});check(listener===null&&get("pending-warning").hidden,"confirmed queue removes warning");
   return checks;
 }
 const checks=await reviewDashboardView();

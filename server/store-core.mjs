@@ -1,4 +1,5 @@
 import {requireSourceKind} from "../browser/contract.mjs";
+import {utf8Bytes} from "../browser/websocket-sender.mjs";
 
 function canonical(value){
   if(Array.isArray(value))return "["+value.map(canonical).join(",")+"]";
@@ -25,7 +26,21 @@ function matchesStoredRows(expected,actual,{replay=false}={}){
   return true;
 }
 
-function createStore({db,hash,validate,now=()=>new Date().toISOString(),maxPending=4}){
+const MAX_EXPANDED_BYTES=16*1024*1024;
+// Exact UTF-8 size of the bulk JSON array, without constructing repeated missing-ID arrays.
+function requireExpandedBudget(rows,missingIds,maxBytes){
+  const missingBytes=utf8Bytes(JSON.stringify(missingIds));
+  let bytes=2+Math.max(0,rows.length-1)+rows.length*(missingBytes-2);
+  const reject=()=>{throw Object.assign(Error("Expanded storage batch exceeds limit"),{code:"BATCH_TOO_LARGE"});};
+  if(bytes>maxBytes)reject();
+  for(const row of rows){
+    bytes+=utf8Bytes(JSON.stringify({...row,missing_ids:[]}));
+    if(bytes>maxBytes)reject();
+  }
+  return bytes;
+}
+function createStore({db,hash,validate,now=()=>new Date().toISOString(),maxPending=4,maxExpandedBytes=MAX_EXPANDED_BYTES}){
+  if(!Number.isSafeInteger(maxExpandedBytes)||maxExpandedBytes<1||maxExpandedBytes>MAX_EXPANDED_BYTES)throw TypeError("Invalid expanded storage limit");
   if(!Number.isSafeInteger(maxPending)||maxPending<1)throw TypeError("Invalid storage queue limit");
   let tail=Promise.resolve(),closing=false,broken=false,closePromise,pending=0;
   const conflict=()=>Object.assign(Error("Conflicting batch replay or stored content"),{code:"BATCH_CONFLICT"});
@@ -50,6 +65,7 @@ function createStore({db,hash,validate,now=()=>new Date().toISOString(),maxPendi
         expected_count:snapshot.expectedCount,received_count:snapshot.receivedCount,complete:snapshot.complete,
         missing_ids:snapshot.missingIds,market:r.market,source_times:r.sourceTimes
       }));
+      requireExpandedBudget(rows,snapshot.missingIds,maxExpandedBytes);
       return serialize(async()=>{
         try{await db.begin();}catch(error){broken=true;throw error;}
         try{
@@ -76,4 +92,4 @@ function createStore({db,hash,validate,now=()=>new Date().toISOString(),maxPendi
   function close(){if(!closePromise){closing=true;closePromise=tail.then(()=>db.close());}return closePromise;}
   return {persist,count,dashboard,close};
 }
-export {canonical,matchesStoredRows,createStore};
+export {canonical,matchesStoredRows,createStore,requireExpandedBudget,MAX_EXPANDED_BYTES};
