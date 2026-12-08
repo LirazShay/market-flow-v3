@@ -2,7 +2,7 @@
 
 Date: 2026-12-08. Base main: 7ebe8c3a198d79cf75a677812ac41ed7209aa6e3.
 Development branch: feature/task-02-market-source.
-Checkpoint: T02-S02_DESIGN_REVIEWED. Next: S03 shared source contract only.
+Checkpoint: T02-S03_CONTRACT_IMPLEMENTED. Next: S04 contract QA and fixes only.
 
 ## Fixed outcome
 Retain the existing synthetic source and add an authorized, read-only market-data source for Leumi, with a bookmarklet as the intended browser entry point where supported and authorized. Target one acquisition per second, transfer via WebSocket to a loopback-only server on the same computer, preserve measurements in DuckDB, and choose the source in the existing local dashboard. No trading, account information, credentials, security bypass, ranking, new research engine or MCP. Use the existing documentation; no separate repeated source feasibility research stage. Actual permissions, browser compatibility and achievable cadence remain acceptance conditions, not assumed facts. The final deliverable is the working system, not this plan.
@@ -89,3 +89,8 @@ Re-read contract, collector, sender, protocol, server, ingress metrics, store, S
 
 ### Review conclusion
 No additional tables, server, research stage or framework required. Prioritize contract implementation now; implement and verify a fixture vertical slice before broader UI work. Source selection is a display filter and an explicit collection control, not permission to access an external service. Native baseline and permitted real-source acceptance remain open; these are not reasons to claim success or bypass access controls. S03 next, no implementation in S02.
+
+
+## S03 — shared source contract (2026-12-08)
+Implemented source-specific policy in browser/contract.mjs with explicit caller-selected source, synthetic default, legacy IDs unchanged, and source-qualified IDs for the additional source. The 'leumi' policy is a provisional market-only fixture shape based on the existing 60-field sample; numeric fields accept finite safe numeric values or null, string fields are restricted to identity/type/time fields, name optional and bounded. No synthetic extensions or caller allowlist expansion for this policy. No coercion. Timestamp keys must match recorded provenance. Digit-string IDs and types are provisional for documented fixtures, not an official provider contract. Metadata outside the 60-field record is not included yet. No new bank access, source client, transport enablement, storage or UI change. Default validator rejects additional-source batches, so existing ingress remains synthetic-only. New smoke suite included in npm test.
+Initial candidate regression caught Array.map passing index to modified requireSecurityId signature; corrected by preserving single-argument legacy function and adding requireSourceSecurityId. Added explicit callback compatibility check. Executed actual candidate function bodies and saved test bodies in JS isolate (imports/exports stripped, not native Node): collector 18, contract review 20, server protocol 27, source smoke 17; total 82, all passed after correction. Static review: default synthetic gate preserved, namespaced identity, fixed field allowlist. Full contract QA in S04; native verification remains pending.
