@@ -2,7 +2,7 @@
 
 Date: 2026-12-08. Base main: 7ebe8c3a198d79cf75a677812ac41ed7209aa6e3.
 Development branch: feature/task-02-market-source.
-Checkpoint: T02-S18_FINAL_LOGIC_REGRESSION_VERIFIED_NATIVE_PENDING. Next: S19 delivery docs; live source remains blocked.
+Checkpoint: T02-S18_FINAL_LOGIC_REGRESSION_VERIFIED_NATIVE_PENDING. User-directed priority: L01 actual authorized bookmarklet entry and local transport; defer S19/S20 until this gap is addressed or explicitly declared blocked.
 
 ## Fixed outcome
 Retain the existing synthetic source and add an authorized, read-only market-data source for Leumi, with a bookmarklet as the intended browser entry point where supported and authorized. Target one acquisition per second, transfer via WebSocket to a loopback-only server on the same computer, preserve measurements in DuckDB, and choose the source in the existing local dashboard. No trading, account information, credentials, security bypass, ranking, new research engine or MCP. Use the existing documentation; no separate repeated source feasibility research stage. Actual permissions, browser compatibility and achievable cadence remain acceptance conditions, not assumed facts. The final deliverable is the working system, not this plan.
@@ -237,3 +237,16 @@ Tested exact S17 commit b52cb43cbb0581cec6d6dcbc307798d6c519d4ee. All 21 suites 
 All three native integration scripts (duck-store.integration.test.mjs, source-duck-store.integration.test.mjs, end-to-end.integration.test.mjs) parsed successfully after removing imports/exports and substituting import.meta.url for syntax-only parsing. They were NOT executed. No native browser, dependency install, actual SQL, HTTP/WS, reopen or performance result is established. No Actions or prolonged tests.
 
 Acceptance remains partial: shared pipeline, source-scoped storage and source view logic pass isolated regression; production ingress and startup remain synthetic-only. A01 supported authorized external adapter and production ingress absent; A02 actual native acceptance pending. No new application changes needed based on these runs; no user DB touched, no merge. S19 next: update existing installation and SQL reference documentation, with accurate source status, safe local QA and outstanding blockers; S20 delivery decision. No new architecture or extra simulation system.
+
+
+## User-directed priority change after S18 (2026-12-08)
+User explicitly asks to focus on completing a Leumi bookmarklet that communicates with the local server, rather than more general review/documentation. The fixed outcome is unchanged. Defer S19/S20 and any nonessential improvements. S18 evidence remains valid for the tested code, not live integration.
+
+Re-read existing docs/leumi-api overview and GetSecuritiesData endpoint documentation. They record historical market-data observations, including universe/detail join by identifier, a successful previous collection and full snapshot cadence around five seconds. The docs expressly identify the interface as internal, not public documented API; they do not establish permission for automated use or current browser transport. Existing production server accepts only synthetic batches over its local-origin connection. Do not repeat historical endpoint discovery or build another simulator.
+
+Focused remaining work:
+- L01: obtain a supported/authorized market-only source entry contract and permitted browser-to-local-server connection. No credentials, account data, private-session automation, or bypass of browser/provider access restrictions. Use the existing field/identity evidence, not another feasibility project. If absent, identify the precise missing contract and stop that part rather than substitute another mock implementation.
+- L02: implement the actual runnable bookmarklet and corresponding explicitly source-bound local ingress using the authorized entry/transport, reusing collector, sender, store and dashboard; fail closed on mismatched source.
+- L03: verify the complete authorized data path, durable ACK and source-isolated readback; measure actual collection cadence separately from upstream freshness. Native/live evidence may require the user's local environment. Finish installation/SQL documentation and release decision only after resolving the source entry gap or reporting the partial outcome accurately.
+
+No application code changes or new tests in this priority update; no merge. Do not mark live integration complete based on 409 isolated assertions.
