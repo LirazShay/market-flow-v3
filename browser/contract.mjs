@@ -89,7 +89,7 @@ function exact(v,required,optional=[]){
   for(const k of keys){const d=Object.getOwnPropertyDescriptor(v,k);if(!d.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Non-data property");}
 }
 
-function denseArray(v,max=10000){if(!Array.isArray(v)||v.length>max||Reflect.ownKeys(v).length!==v.length+1)throw TypeError("Invalid array");for(let i=0;i<v.length;i++){const d=Object.getOwnPropertyDescriptor(v,String(i));if(!d?.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Invalid array entry");}return v;}
+function denseArray(v,max=10000){if(!Array.isArray(v)||Object.getPrototypeOf(v)!==Array.prototype||v.length>max||Reflect.ownKeys(v).length!==v.length+1)throw TypeError("Invalid array");for(let i=0;i<v.length;i++){const d=Object.getOwnPropertyDescriptor(v,String(i));if(!d?.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Invalid array entry");}return v;}
 
 function validateMarket(market,sourceTimes,securityId,fields,sourceKind){
   requirePlain(market,"market");requirePlain(sourceTimes,"sourceTimes");
@@ -116,7 +116,7 @@ function validateMarket(market,sourceTimes,securityId,fields,sourceKind){
 }
 
 function validateRecord(record,collectedAt,fields,batchId=null,sourceKind="synthetic"){
-  requireSourceKind(sourceKind);
+  requireSourceKind(sourceKind);requireUtc(collectedAt);
   const required=["securityId","measuredAt","market","sourceTimes"];
   if(batchId!==null)required.push("measurementId");
   exact(record,required,["securityName"]);
