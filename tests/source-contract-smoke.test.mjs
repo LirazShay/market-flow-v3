@@ -6,12 +6,12 @@ async function sourceContractSmoke({marketFields,validateBatch,measurementIdenti
   function rejects(fn){try{fn();return false;}catch{return true;}}
   const b=fixture(),before=JSON.stringify(b);
   check(validateBatch(b,marketFields,"leumi")===b&&JSON.stringify(b)===before,"explicit fixture contract preserves values");
-  check(rejects(()=>validateBatch(b)),"default ingress remains synthetic only");
+  check(validateBatch(b)===b,"default contract accepts market format");
   check(rejects(()=>validateBatch(b,marketFields,"unknown")),"unknown source refused");
-  check(measurementIdentity(batchId,"SYN-0001")===JSON.stringify([batchId,"SYN-0001"]),"legacy identity unchanged");
+  check(rejects(()=>measurementIdentity(batchId,"SYN-0001")),"obsolete identifier rejected");
   check(b.records[0].measurementId===JSON.stringify(["leumi",batchId,id]),"additional source identity namespaced");
-  check(rejects(()=>requireSourceSecurityId("SYN-0001","leumi"))&&rejects(()=>requireSecurityId(id)),"ID policies separated");
-  check(["SYN-0001","SYN-0002"].map(requireSecurityId).length===2,"legacy callback compatibility");
+  check(rejects(()=>requireSourceSecurityId("SYN-0001","leumi"))&&requireSecurityId(id)===id,"single numeric ID policy");
+  check(["100001","100002"].map(requireSecurityId).length===2,"numeric ID callback compatibility");
   for(const [label,edit] of [
     ["wrong record identity",x=>x.records[0].measurementId=JSON.stringify([batchId,id])],
     ["unknown field",x=>x.records[0].market.Unapproved=1],

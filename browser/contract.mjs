@@ -63,19 +63,16 @@ export const marketFields = Object.freeze([
 
 function requireBatchId(v){if(typeof v!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(v))throw TypeError("Invalid batch identifier");return v;}
 
-function requireSecurityId(v){if(typeof v!=="string"||!/^SYN-(?:[0-9]{4}|10000)$/.test(v)||v==="SYN-0000")throw TypeError("Invalid synthetic security ID");return v;}
-
-// Trusted caller selects source; schema support does not authorize ingestion.
-function requireSourceKind(v){if(v!=="synthetic"&&v!=="leumi")throw TypeError("Unsupported source kind");return v;}
-function requireSourceSecurityId(v,sourceKind){
-  requireSourceKind(sourceKind);
-  if(sourceKind==="synthetic")return requireSecurityId(v);
+// The existing wire-format tag is retained for compatibility; it is not sender identity.
+function requireSourceKind(v){if(v!=="leumi")throw TypeError("Unsupported market format");return v;}
+function requireSecurityId(v){
   if(typeof v!=="string"||!/^[1-9][0-9]{0,31}$/.test(v))throw TypeError("Invalid market security ID");
   return v;
 }
-function measurementIdentity(batchId,securityId,sourceKind="synthetic"){
+function requireSourceSecurityId(v,sourceKind="leumi"){requireSourceKind(sourceKind);return requireSecurityId(v);}
+function measurementIdentity(batchId,securityId,sourceKind="leumi"){
   requireBatchId(batchId);requireSourceSecurityId(securityId,sourceKind);
-  return JSON.stringify(sourceKind==="synthetic"?[batchId,securityId]:[sourceKind,batchId,securityId]);
+  return JSON.stringify([sourceKind,batchId,securityId]);
 }
 
 function requireUtc(v){if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString()!==v)throw TypeError("Invalid UTC timestamp");return v;}
@@ -93,15 +90,13 @@ function denseArray(v,max=10000){if(!Array.isArray(v)||Object.getPrototypeOf(v)!
 
 function validateMarket(market,sourceTimes,securityId,fields,sourceKind){
   requirePlain(market,"market");requirePlain(sourceTimes,"sourceTimes");
-  const synthetic=sourceKind==="synthetic";
-  const allowed=new Set(synthetic?fields:marketFields), times=new Set(["LastKnownRateDate","trade_time","LastDealTimeOnly"]);
-  if(synthetic)times.add("AsOfDate");
+  const allowed=new Set(marketFields), times=new Set(["LastKnownRateDate","trade_time","LastDealTimeOnly"]);
   function entries(v){return Reflect.ownKeys(v).map(k=>{const d=Object.getOwnPropertyDescriptor(v,k);if(typeof k!=="string"||!d.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Non-data property");return [k,d.value];});}
   for(const [key,v] of entries(market)){
-    if(!allowed.has(key)&&!(synthetic&&/^Synthetic[A-Za-z0-9_]{1,64}$/.test(key)))throw TypeError("Unapproved market field");
+    if(!allowed.has(key))throw TypeError("Unapproved market field");
     if(v!==null&&typeof v!=="boolean"&&typeof v!=="string"&&!(typeof v==="number"&&Number.isFinite(v)&&(!Number.isInteger(v)||Number.isSafeInteger(v))&&!Object.is(v,-0)))throw TypeError("Unsupported market value");
     if(typeof v==="string"&&v.length>256)throw TypeError("Market string too long");
-    if(!synthetic&&v!==null){
+    if(v!==null){
       const stringField=key==="Key"||key==="ItemType"||times.has(key);
       if(stringField?typeof v!=="string":typeof v!=="number")throw TypeError("Invalid market field type");
     }
@@ -111,11 +106,11 @@ function validateMarket(market,sourceTimes,securityId,fields,sourceKind){
   if(!Object.hasOwn(market,"Key")||market.Key!==securityId)throw TypeError("Invalid market identity");
   for(const [key,v] of entries(sourceTimes)){
     if(!times.has(key)||(v!==null&&(typeof v!=="string"||v.length>128)))throw TypeError("Invalid source timestamp");
-    if((!synthetic&&!Object.hasOwn(market,key))||(Object.hasOwn(market,key)&&market[key]!==v))throw TypeError("Conflicting source time");
+    if(!Object.hasOwn(market,key)||market[key]!==v)throw TypeError("Conflicting source time");
   }
 }
 
-function validateRecord(record,collectedAt,fields,batchId=null,sourceKind="synthetic"){
+function validateRecord(record,collectedAt,fields,batchId=null,sourceKind="leumi"){
   requireSourceKind(sourceKind);requireUtc(collectedAt);
   const required=["securityId","measuredAt","market","sourceTimes"];
   if(batchId!==null)required.push("measurementId");
@@ -126,15 +121,13 @@ function validateRecord(record,collectedAt,fields,batchId=null,sourceKind="synth
   if(batchId!==null&&record.measurementId!==measurementIdentity(batchId,id,sourceKind))throw TypeError("Invalid measurement identity");
   if(Object.hasOwn(record,"securityName")&&record.securityName!==null){
     const name=record.securityName;
-    if(sourceKind==="synthetic"){
-      if(name!=="Synthetic "+Number(id.slice(4)))throw TypeError("Invalid synthetic name");
-    }else if(typeof name!=="string"||name.length>256||/[\u0000-\u001f\u007f-\u009f]/.test(name))throw TypeError("Invalid market name");
+    if(typeof name!=="string"||name.length>256||/[\u0000-\u001f\u007f-\u009f]/.test(name))throw TypeError("Invalid market name");
   }
   validateMarket(record.market,record.sourceTimes,id,fields,sourceKind);
   return id;
 }
 
-function validateBatch(batch,fields=marketFields,sourceKind="synthetic"){
+function validateBatch(batch,fields=marketFields,sourceKind="leumi"){
   requireSourceKind(sourceKind);
   exact(batch,["type","version","sourceKind","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
   if(batch.type!=="batch"||batch.version!==1||batch.sourceKind!==sourceKind)throw TypeError("Source or protocol mismatch");

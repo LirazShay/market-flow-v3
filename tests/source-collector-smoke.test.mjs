@@ -10,7 +10,7 @@ async function sourceCollectorSmoke({buildBatch,createCollector,createSourceClie
   check(b.sourceKind==="leumi"&&!b.complete&&b.missingIds[0]==="123457","explicit partial coverage");
   check(b.records[0].measurementId===JSON.stringify(["leumi","fixture",id]),"source-qualified identity");
   raw.records[0].market.LastKnownRate=200;check(b.records[0].market.LastKnownRate===100,"detached batch");
-  check(await reject(()=>buildBatch(fixture(),"fixture",t)),"default still synthetic");
+  check(buildBatch(fixture(),"fixture",t).sourceKind==="leumi","default uses market format");
   check(await reject(()=>buildBatch(fixture(),"fixture",t,"other")),"unknown source rejected");
   const mismatched=fixture();mismatched.expectedIds.push("SYN-0001");
   check(await reject(()=>buildBatch(mismatched,"fixture",t,"leumi")),"mixed universe rejected");

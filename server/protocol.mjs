@@ -1,11 +1,11 @@
-// Source-bound ingress protocol; production connection policy remains local/synthetic.
+// Single market message format; receipt follows durable persistence.
 import {marketFields,validateBatch,requireSourceKind} from "../browser/contract.mjs";
 import {utf8Bytes} from "../browser/websocket-sender.mjs";
 export {marketFields};
 
-async function handleBatch(wire,{marketFields,sourceKind="synthetic",persist=null,maxBytes=4*1024*1024,receivedAt=new Date().toISOString(),onValidated=()=>{}}){
+async function handleBatch(wire,{marketFields,sourceKind="leumi",persist=null,maxBytes=4*1024*1024,receivedAt=new Date().toISOString(),onValidated=()=>{}}){
   try{requireSourceKind(sourceKind);}catch{return {close:1008,reason:"Unsupported source context"};}
-  const receipt=fields=>({version:1,...(sourceKind==="synthetic"?{}:{sourceKind}),...fields});
+  const receipt=fields=>({version:1,sourceKind,...fields});
   if(typeof wire!=="string"||utf8Bytes(wire)>maxBytes)return {close:1009,reason:"Invalid message size or type"};
   let batch;
   try{batch=JSON.parse(wire);}catch{return {close:1007,reason:"Invalid JSON"};}
@@ -26,8 +26,4 @@ async function handleBatch(wire,{marketFields,sourceKind="synthetic",persist=nul
   }
 }
 
-function allowUpgrade({host,origin,path}){
-  return host==="127.0.0.1:8765"&&origin==="http://127.0.0.1:8765"&&path==="/ingest";
-}
-
-export { validateBatch, handleBatch, allowUpgrade };
+export { validateBatch, handleBatch };

@@ -13,7 +13,7 @@ function reviewSourceContract({marketFields,validateBatch,validateRecord,measure
   check(m.DailyDealsQuantity===0&&m.BuyLimit1===null&&m.LastDealTimeOnly===""&&!Object.hasOwn(m,"BuyVolume1"),"missing/null/zero/empty distinct");
   check(times.every(k=>m[k]===b.records[0].sourceTimes[k]),"source timestamps retained verbatim");
   check(measurementIdentity(bid,id,"leumi")===measurementIdentity(bid,id,"leumi")&&measurementIdentity("new",id,"leumi")!==measurementIdentity(bid,id,"leumi"),"replay identity stable and new batch distinct");
-  check(measurementIdentity(bid,"SYN-0001")!==measurementIdentity(bid,id,"leumi"),"source namespaces disjoint");
+  check(rejects(()=>measurementIdentity(bid,"SYN-0001")),"obsolete ID rejected");
   for(const x of ["0","0123","123\n","1e3","-1","1.0","9".repeat(33),123456,null])check(rejects(()=>requireSourceSecurityId(x,"leumi")),"reject noncanonical ID "+JSON.stringify(x));
   check(requireSourceSecurityId("9".repeat(32),"leumi")==="9".repeat(32),"ID not coerced to number");
   for(const [label,edit] of [
@@ -61,7 +61,7 @@ function reviewSourceContract({marketFields,validateBatch,validateRecord,measure
   optional.records[0].securityName=null;check(validate(optional)===optional,"null name permitted");
   const missing=make();missing.records=[];missing.receivedCount=0;missing.missingIds=[id];missing.complete=false;check(validate(missing)===missing,"empty acquisition represented honestly at contract only");
   const unknown=make();unknown.records[0].market.Other=1;check(rejects(()=>validateBatch(unknown,[...marketFields,"Other"],"leumi")),"caller cannot broaden additional-source allowlist");
-  check(rejects(()=>validateBatch(make())),"current default still rejects additional source");
+  check(validateBatch(make()).sourceKind==="leumi","default uses single market format");
   return passed;
 }
 const checks=reviewSourceContract({marketFields,validateBatch,validateRecord,measurementIdentity,requireSourceSecurityId,denseArray});

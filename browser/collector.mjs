@@ -1,6 +1,6 @@
 import {marketFields,requireBatchId,requireSourceKind,requireSourceSecurityId,measurementIdentity,requireUtc,exact,denseArray,validateRecord} from "./contract.mjs";
 
-function buildBatch(snapshot,batchId,collectedAt,sourceKind="synthetic"){
+function buildBatch(snapshot,batchId,collectedAt,sourceKind="leumi"){
   requireSourceKind(sourceKind);
   exact(snapshot,["expectedIds","records"]);requireBatchId(batchId);requireUtc(collectedAt);
   const expectedIds=denseArray(snapshot.expectedIds).map(id=>requireSourceSecurityId(id,sourceKind));
@@ -18,7 +18,7 @@ function buildBatch(snapshot,batchId,collectedAt,sourceKind="synthetic"){
 }
 
 function createCollector({
-  source,send,sourceKind="synthetic",now=()=>new Date().toISOString(),newId=()=>crypto.randomUUID(),
+  source,send,sourceKind="leumi",now=()=>new Date().toISOString(),newId=()=>crypto.randomUUID(),
   onEvent=()=>{},intervalMs=1000,schedule=(fn,ms)=>setInterval(fn,ms),cancel=id=>clearInterval(id),
   acquisitionTimeoutMs=10000,scheduleDeadline=(fn,ms)=>setTimeout(fn,ms),cancelDeadline=id=>clearTimeout(id),
   makeAbort=()=>typeof AbortController==="function"?new AbortController():null
@@ -63,7 +63,7 @@ function createCollector({
       return batch;
     }catch(error){
       if(cycle.phase==="acquiring"&&(cycle.cancelled||cycle.expired))return cancelled(cycle,batchId);
-      const safeError=sourceKind==="synthetic"?error:new Error("Market collection or handoff failed");
+      const safeError=new Error("Market collection or handoff failed");
       emit({type:"error",batchId,message:String(safeError?.message??safeError)});throw safeError;
     }finally{clearDeadline(cycle);active=null;}
   }
@@ -82,7 +82,7 @@ function createCollector({
 }
 // Shared browser lifecycle. A caller must supply its own source and transport factory.
 // No external provider lookup, network access or authorization is performed here.
-function createSourceClient({sourceKind="synthetic",collectorFactory=createCollector,senderFactory,source,onEvent=()=>{}}){
+function createSourceClient({sourceKind="leumi",collectorFactory=createCollector,senderFactory,source,onEvent=()=>{}}){
   requireSourceKind(sourceKind);
   if(typeof source!=="function"||typeof collectorFactory!=="function"||typeof senderFactory!=="function")throw TypeError("Invalid source client configuration");
   let collector, rejected=false;

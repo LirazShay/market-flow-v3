@@ -1,7 +1,7 @@
 import {createWebSocketSender} from "../browser/websocket-sender.mjs";
-import {handleBatch,allowUpgrade,marketFields} from "../server/protocol.mjs";
+import {handleBatch,marketFields} from "../server/protocol.mjs";
 import {buildBatch} from "../browser/collector.mjs";
-async function testSourceTransport({createWebSocketSender,handleBatch,allowUpgrade,marketFields,buildBatch}){
+async function testSourceTransport({createWebSocketSender,handleBatch,marketFields,buildBatch}){
   const checks=[];const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
   const t="2026-01-01T10:00:01.000Z";
   function batch(kind,bid="fixture"){
@@ -16,7 +16,7 @@ async function testSourceTransport({createWebSocketSender,handleBatch,allowUpgra
   }
   const throws=fn=>{try{fn();return false;}catch{return true;}};
   const wire=b=>JSON.stringify({type:"batch",...b});
-  const a=batch("leumi"),s=batch("synthetic");
+  const a=batch("leumi"),s={...batch("leumi"),sourceKind:"obsolete"};
   check(throws(()=>createWebSocketSender({sourceKind:"leumi"})),"no implicit additional-source socket");
   check(throws(()=>mock("unknown")),"unknown sender source rejected");
   const h=mock("leumi",{validate:()=>true});
@@ -28,10 +28,10 @@ async function testSourceTransport({createWebSocketSender,handleBatch,allowUpgra
   let writes=0,observed=0;
   const persist=async b=>{writes++;return {committed:true,persistedCount:b.receivedCount};};
   const opts={marketFields,persist,onValidated:()=>observed++};
-  const rejected=await handleBatch(wire(a),opts);
-  check(rejected.reply.code==="INVALID_BATCH"&&writes===0&&observed===0,"production default refuses new source before storage and telemetry");
-  check((await handleBatch(wire(s),{...opts,sourceKind:"leumi"})).reply.code==="INVALID_BATCH"&&writes===0,"fixture context refuses synthetic payload");
-  check((await handleBatch(wire(a),{...opts,sourceKind:"unknown"})).close===1008&&writes===0,"invalid context fail closed");
+  const accepted=await handleBatch(wire(a),opts);
+  check(accepted.reply.type==="persisted"&&writes===1&&observed===1,"default receiver accepts market format");
+  check((await handleBatch(wire(s),{...opts,sourceKind:"leumi"})).reply.code==="INVALID_BATCH"&&writes===1,"fixture context refuses synthetic payload");
+  check((await handleBatch(wire(a),{...opts,sourceKind:"unknown"})).close===1008&&writes===1,"invalid context fail closed");
   let release;const pending=handleBatch(wire(a),{...opts,sourceKind:"leumi",persist:()=>new Promise(r=>release=r)});
   let done=false;pending.then(()=>done=true);await Promise.resolve();check(!done,"fixture receipt awaits storage callback");
   release({committed:true,persistedCount:1});const ok=await pending;
@@ -44,17 +44,10 @@ async function testSourceTransport({createWebSocketSender,handleBatch,allowUpgra
   const absent=mock("leumi");absent.sender.enqueue(a);
   absent.sockets[0].emit("message",{data:JSON.stringify({version:1,type:"persisted",batchId:a.batchId,persistedCount:1})});
   check(absent.sender.state().confirmedBatches===0&&absent.sender.state().pendingBatches===1,"missing source receipt rejected for additional source");
-  const old=mock("synthetic");old.sender.enqueue(s);
-  const oldReply=await handleBatch(wire(s),opts);
-  check(!Object.hasOwn(oldReply.reply,"sourceKind"),"legacy receipt unchanged");
-  old.sockets[0].emit("message",{data:JSON.stringify(oldReply.reply)});
-  check(old.sender.state().confirmedBatches===1,"legacy sender receipt works");
   const empty={...a,records:[],receivedCount:0,missingIds:["123456"],complete:false};
   const n=writes;check((await handleBatch(wire(empty),{...opts,sourceKind:"leumi"})).reply.code==="EMPTY_BATCH"&&writes===n,"empty source batch not stored");
   check((await handleBatch(wire(a),{...opts,sourceKind:"leumi",persist:async()=>({committed:false,persistedCount:1})})).close===1011,"uncommitted callback not acknowledged");
-  const local={host:"127.0.0.1:8765",origin:"http://127.0.0.1:8765",path:"/ingest"};
-  check(allowUpgrade(local)&&!allowUpgrade({...local,origin:"https://example.org"})&&!allowUpgrade({...local,origin:undefined}),"same-origin gate unchanged");
   return checks;
 }
-const checks=await testSourceTransport({createWebSocketSender,handleBatch,allowUpgrade,marketFields,buildBatch});
+const checks=await testSourceTransport({createWebSocketSender,handleBatch,marketFields,buildBatch});
 for(const label of checks)console.log("PASS",label);

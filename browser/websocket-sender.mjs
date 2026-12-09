@@ -5,14 +5,13 @@ function utf8Bytes(text){
 }
 
 function createWebSocketSender({
-  sourceKind="synthetic",socketFactory,onEvent=()=>{},
+  sourceKind="leumi",socketFactory,onEvent=()=>{},
   schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),
   retryMs=1000,timeoutMs=5000,maxBatches=30,maxBytes=32*1024*1024,maxMessageBytes=4*1024*1024,
   validate=validateBatch
 }={}){
   requireSourceKind(sourceKind);
-  if(socketFactory===undefined&&sourceKind==="synthetic")socketFactory=url=>new WebSocket(url);
-  if(typeof socketFactory!=="function"||typeof validate!=="function")throw TypeError("Explicit transport required for additional source");
+  if(typeof socketFactory!=="function"||typeof validate!=="function")throw TypeError("Explicit transport required");
   const url="ws://127.0.0.1:8765/ingest";
   for(const n of [retryMs,timeoutMs,maxBatches,maxBytes,maxMessageBytes])if(!Number.isSafeInteger(n)||n<1)throw TypeError("Invalid transport limit");
   if(retryMs<100||retryMs>2147483647||timeoutMs>2147483647||maxMessageBytes>maxBytes||maxMessageBytes>4*1024*1024)throw TypeError("Invalid retry or size limit");
@@ -43,7 +42,7 @@ function createWebSocketSender({
     let reply;
     try{if(typeof e.data!=="string"||utf8Bytes(e.data)>4096)throw Error("Invalid reply");reply=JSON.parse(e.data);}catch{later("invalid acknowledgement");return;}
     const head=queue[0];
-    if(!awaiting||!head||!reply||reply.version!==1||reply.batchId!==head.id||(sourceKind!=="synthetic"?reply.sourceKind!==sourceKind:Object.hasOwn(reply,"sourceKind")&&reply.sourceKind!==sourceKind)){later("unexpected acknowledgement");return;}
+    if(!awaiting||!head||!reply||reply.version!==1||reply.batchId!==head.id||reply.sourceKind!==sourceKind){later("unexpected acknowledgement");return;}
     if(reply.type==="rejected"){
       rejectedBatches++;stop();
       emit({type:"rejected",batchId:head.id,code:typeof reply.code==="string"&&/^[A-Z_]{1,64}$/.test(reply.code)?reply.code:"REJECTED",reason:"server rejected batch; retained for inspection",...state()});return;
@@ -80,7 +79,7 @@ function createWebSocketSender({
       id=snapshot.batchId;count=snapshot.receivedCount;
       if(validate!==validateBatch)validate(snapshot,marketFields,sourceKind);
       if(!running)throw Error("Transport stopped during validation");
-    }catch(error){droppedBatches++;emit({type:"invalid-batch",reason:sourceKind==="synthetic"?String(error?.message??error):"Invalid market batch",...state()});throw error;}
+    }catch(error){droppedBatches++;emit({type:"invalid-batch",reason:"Invalid market batch",...state()});throw error;}
     const prior=queue.find(item=>item.id===id);
     if(prior){
       if(prior.wire!==wire){droppedBatches++;emit({type:"invalid-batch",batchId:id,reason:"Batch identifier collision",...state()});throw Error("Batch identifier collision");}
