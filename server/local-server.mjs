@@ -35,14 +35,14 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
     try{url=new URL(req.url,"http://127.0.0.1:8765");}catch{res.writeHead(400).end();return;}
     if(url.pathname==="/api/dashboard"){
       let page;
-      try{page=parsePage(url.searchParams);}catch{res.writeHead(400).end("Invalid pagination");return;}
+      try{if(!url.searchParams.has("sourceKind"))url.searchParams.set("sourceKind",INGRESS_SOURCE);page=parsePage(url.searchParams);}catch{res.writeHead(400).end("Invalid pagination");return;}
       if(!dashboard){res.writeHead(503).end("Storage unavailable");return;}
       if(readBusy){res.writeHead(429).end("Dashboard read in progress");return;}
       readBusy=true;
       try{
         const result=await dashboard(page);
         res.setHeader("Content-Type","application/json; charset=utf-8");
-        const selected=page.sourceKind??"synthetic", active=selected===INGRESS_SOURCE;
+        const selected=page.sourceKind??INGRESS_SOURCE, active=selected===INGRESS_SOURCE;
         res.end(JSON.stringify({...result,sourceKind:selected,ingressSourceKind:INGRESS_SOURCE,connected:active?connected():0,lastError:active?lastError:null,ingress:active?ingress.snapshot():null,readAt:new Date().toISOString()}));
       }catch{res.writeHead(503).end("Database read failed");}
       finally{readBusy=false;}
