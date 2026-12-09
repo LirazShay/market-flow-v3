@@ -1,0 +1,21 @@
+# Leumi market-data bookmarklet — local read-only configuration
+
+Use only an approved HTTPS market-only page that permits credential-free market API requests and browser WebSocket communication to loopback. No bank credentials, authenticated banking session, security overrides, or remote upload. The user reported provider approval; actual endpoint accessibility and browser permission are not verified. If blocked, stop; do not change browser security settings.
+
+## Windows PowerShell
+From the repository with Node.js 22 and dependencies installed:
+
+```powershell
+npm install
+$env:MARKETFLOW_SOURCE = "leumi"
+$env:MARKETFLOW_MARKET_ORIGIN = "https://YOUR-APPROVED-MARKET-ORIGIN"
+$env:MARKETFLOW_LOCAL_TOKEN = node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+$env:MARKETFLOW_LOCAL_TOKEN
+npm start
+```
+
+Replace the origin placeholder with the exact approved HTTPS market origin (no path, trailing slash or account details). The generated value is a local-only ingestion key, never a bank password. Keep it private and do not paste it into an untrusted page. The server rejects other origins, invalid keys, different source envelopes and non-loopback connections. The key is not placed in the bookmarklet file or sent in provider requests. The same machine must run the browser and server. Stop and remove the three environment settings before restarting the default synthetic mode.
+
+Create a browser bookmark manually and set its URL to the entire single line from [leumi-bookmarklet.txt](leumi-bookmarklet.txt). Rebuild it after source changes with `npm run build:leumi`. Open only the approved market-only page, invoke the bookmark and enter the local ingestion key. The collector starts only when the local connection is accepted. If the browser denies the request or the provider refuses access, stop; no security bypass. The bookmark toggles stop/resume. Console events show handoff versus durable ACK. A source failure stops new acquisition; stop and click again to reinitialize only if there are no unconfirmed batches. Pending batches stay in RAM; do not close/reload while pending. A rejected batch may need investigation; retry does not imply success.
+
+Open http://127.0.0.1:8765 and choose Leumi in the dashboard. The configured source is shown separately from selected history. One active ingress source; synthetic remains default. The 1-second collector schedule is not a full-universe freshness guarantee: sequential groups of 187 requests, spaced by at least 1 second, and non-overlap. Actual source cadence, browser handshake and DuckDB acceptance still require local verification. No trading actions are implemented.

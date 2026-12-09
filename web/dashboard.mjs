@@ -4,7 +4,7 @@ import {createRefreshController} from "./refresh-controller.mjs";
 function mountDashboard({document,fetch,schedule=setInterval,startClient=startSyntheticClient,timeoutSignal=()=>AbortSignal.timeout(4000),eventTarget=typeof window==="undefined"?null:window}){
 const $=id=>document.getElementById(id);
 const put=(id,value)=>{$(id).textContent=value??"—";};
-let selectedSource="synthetic",client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false,viewRevision=0;
+let selectedSource="synthetic",ingressSource=null,client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false,viewRevision=0;
 function errors(){
   const all=[readFailed?"קריאה ממסד הנתונים נכשלה; הערכים המוצגים עשויים להיות ישנים.":null,serverFailure].filter(Boolean);
   $("error").hidden=!all.length;put("error",all.join("\n"));
@@ -13,9 +13,9 @@ function errors(){
 let leaveWarning=false;
 function warnBeforeLeave(event){if((client?.state().pendingBatches??0)>0){event.preventDefault();event.returnValue="";}}
 function controls(){
-  $("start").disabled=!!client;$("count").disabled=!!client;
+  $("start").disabled=!!client||ingressSource!=="synthetic";$("count").disabled=$("start").disabled;
   $("stop").disabled=!client||!client.state().running;
-  $("resume").disabled=!client||client.state().running;
+  $("resume").disabled=!client||client.state().running||ingressSource!=="synthetic";
   const s=client?.state(),pending=(s?.pendingBatches??0)>0;
   if(s)put("queue","אצוות ללא אישור: "+s.pendingBatches+" | אצוות שאושרו: "+s.confirmedBatches+" | לא התקבלו לתור: "+s.droppedBatches);
   $("pending-warning").hidden=!pending;
@@ -30,11 +30,12 @@ function onEvent(e){
   if(["error","invalid-batch","overflow","rejected","disconnected","skipped","cancelled"].includes(e.type))clientFailure="אירוע משדר אחרון: "+e.type+" "+(e.reason??e.message??"");
   errors();controls();
 }
-$("start").onclick=()=>{const count=Number($("count").value);if(!Number.isInteger(count)||count<1||count>10000){clientFailure="יש להזין מספר שלם בין 1 ל־10000";errors();return;}try{clientFailure=null;client=startClient({count,onEvent});errors();controls();}catch{clientFailure="הפעלת משדר נכשלה";errors();}};
+$("start").onclick=()=>{if(ingressSource!=="synthetic")return;const count=Number($("count").value);if(!Number.isInteger(count)||count<1||count>10000){clientFailure="יש להזין מספר שלם בין 1 ל־10000";errors();return;}try{clientFailure=null;client=startClient({count,onEvent});errors();controls();}catch{clientFailure="הפעלת משדר נכשלה";errors();}};
 $("stop").onclick=()=>{client?.stop();controls();};
-$("resume").onclick=()=>{try{client?.resume();}catch{clientFailure="חידוש האיסוף נכשל";errors();}controls();};
+$("resume").onclick=()=>{if(ingressSource!=="synthetic")return;try{client?.resume();}catch{clientFailure="חידוש האיסוף נכשל";errors();}controls();};
 function cell(tag,value){const node=document.createElement(tag);node.textContent=String(value??"—");return node;}
 function renderMetrics(data,meta){
+  ingressSource=data.ingressSourceKind;
   const active=data.ingressSourceKind===selectedSource;
   put("source-status",active?"מקור הקליטה המוגדר: "+sourceLabel(selectedSource):"תצוגת היסטוריה בלבד — מקור הקליטה המוגדר: "+sourceLabel(data.ingressSourceKind));
   put("connection",active?(data.connected?"מחובר":"מנותק"):"קליטה לא מופעלת");
@@ -72,7 +73,7 @@ const controller=createRefreshController({
     return requireSourceView(await response.json(),sourceKind,{limit,offset});
   },
   onData:(data,meta)=>{if(meta.sourceKind!==selectedSource)return;renderMetrics(data,meta);if(meta.table)renderRows(data);readFailed=false;errors();controls();},
-  onError:(error,meta)=>{if(meta.sourceKind!==selectedSource)return;readFailed=true;put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");put("source-status","מצב מקור לא ידוע — הקריאה נכשלה");if(meta.table){tableFailed=true;put("table-status",tableKey===null?"טעינת העמוד נכשלה; אין נתונים מוצגים":"טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},
+  onError:(error,meta)=>{if(meta.sourceKind!==selectedSource)return;readFailed=true;ingressSource=null;controls();put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");put("source-status","מצב מקור לא ידוע — הקריאה נכשלה");if(meta.table){tableFailed=true;put("table-status",tableKey===null?"טעינת העמוד נכשלה; אין נתונים מוצגים":"טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},
   onBusy:busy=>{$("prev").disabled=busy||offset===0;$("next").disabled=busy||tableFailed||nextDisabled;}
 });
 let nextDisabled=true;

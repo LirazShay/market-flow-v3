@@ -1,17 +1,17 @@
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { WebSocketServer } from "ws";
-import { marketFields, allowUpgrade, handleBatch } from "./protocol.mjs";
+import { marketFields, handleBatch } from "./protocol.mjs";
+import {createIngressConfig,allowConfiguredUpgrade} from "./ingress-config.mjs";
 import { parsePage } from "./dashboard-core.mjs";
 import {createIngressGate} from "./ingress-gate.mjs";
 import {createIngressMetrics} from "./ingress-metrics.mjs";
 
 const HOST = "127.0.0.1", PORT = 8765, MAX_BYTES = 4 * 1024 * 1024;
-// Bound by the current same-origin ingress policy, not by the client payload.
-const INGRESS_SOURCE = "synthetic";
 const staticFiles = new Set(["contract.mjs","collector.mjs","synthetic-source.mjs","websocket-sender.mjs","synthetic-client.mjs"]);
 
-export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
+export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event),ingressConfig={}}={}) {
+  const config=createIngressConfig(ingressConfig),INGRESS_SOURCE=config.sourceKind;
   let lastError=null, readBusy=false, closing=false, closePromise;
   const gate=createIngressGate(), ingress=createIngressMetrics();
   const connected=()=>[...wss.clients].filter(ws=>ws.readyState===1).length;
@@ -67,9 +67,9 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       res.end(content);
     }catch{res.writeHead(500).end();}
   });
-  const wss=new WebSocketServer({noServer:true,maxPayload:MAX_BYTES,perMessageDeflate:false});
+  const wss=new WebSocketServer({noServer:true,maxPayload:MAX_BYTES,perMessageDeflate:false,...(INGRESS_SOURCE==="leumi"?{handleProtocols:protocols=>protocols.has("marketflow-v1")?"marketflow-v1":false}:{})});
   server.on("upgrade",(req,socket,head)=>{
-    if(closing||!allowUpgrade({host:req.headers.host,origin:req.headers.origin,path:req.url})||req.socket.remoteAddress!==HOST||wss.clients.size>=1){
+    if(closing||!allowConfiguredUpgrade({host:req.headers.host,origin:req.headers.origin,path:req.url,protocols:req.headers["sec-websocket-protocol"]},config)||req.socket.remoteAddress!==HOST||wss.clients.size>=1){
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");return;
     }
     wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws));
