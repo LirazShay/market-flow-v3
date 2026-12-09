@@ -8,6 +8,7 @@ import {createLocalServer} from "../server/local-server.mjs";
 import {openDuckStore} from "../server/duck-store.mjs";
 import {startLeumiClient} from "../browser/leumi-client.mjs";
 import {createLeumiSource} from "../browser/leumi-source.mjs";
+import {createCollector} from "../browser/collector.mjs";
 const origin="https://market.example.invalid",localToken="a".repeat(64),base="http://127.0.0.1:8765";
 const dir=await mkdtemp(join(tmpdir(),"marketflow-leumi-e2e-"));
 let app,store,client,socket,listening=false;
@@ -32,7 +33,8 @@ try{
    return {ok:true,status:200,json:async()=>body};
  }});
  let confirmed=false;
- client=startLeumiClient({origin,localToken,source,socketFactory:(url,protocols)=>{socket=new WebSocket(url,protocols,{origin});return socket;},onEvent:e=>{if(e.type==="persisted"){confirmed=true;client.stop();}}});
+ // A single real acquisition, independent of storage speed; no periodic load.
+ client=startLeumiClient({origin,localToken,source,collectorFactory:opts=>createCollector({...opts,schedule:()=>1,cancel:()=>{}}),socketFactory:(url,protocols)=>{socket=new WebSocket(url,protocols,{origin});return socket;},onEvent:e=>{if(e.type==="persisted"){confirmed=true;client.stop();}}});
  await until(()=>confirmed,"durable fixture acknowledgement");
  assert.equal(requests,2);assert.equal(client.state().confirmedBatches,1);assert.equal(client.state().pendingBatches,0);
  const view=await json("/api/dashboard?sourceKind=leumi");
