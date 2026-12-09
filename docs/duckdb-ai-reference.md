@@ -1,26 +1,25 @@
 # MarketFlow V3 — מדריך DuckDB לכתיבת שאילתות באמצעות AI
 
-**גרסת ייחוס:** `043eb2f2943372bc8d31231d3e489b2b3f751cab` (L03, 2026-12-09).  
+**גרסת ייחוס:** חוזה נתוני שוק v2, התקנה נקייה.  
 **מטרה:** לתת לכל AI או מפתח את חוזה הנתונים הדרוש לכתיבת SQL קריא, מדויק וניתן לבדיקה, ללא צורך להכיר את היסטוריית הפיתוח.
 
 ## 1. מצב ומקור אמת
 
-- מסד מקומי בקובץ `data/market.duckdb` יחסית לתיקיית ההרצה; אפשר להגדיר `MARKETFLOW_DB_PATH`. הנהג: DuckDB Node.js Neo. גרסאות בפועל: `package.json`.
+- מסד מקומי בקובץ `data/market-clean.duckdb` יחסית לתיקיית ההרצה; אפשר להגדיר `MARKETFLOW_DB_PATH`. הנהג: DuckDB Node.js Neo. גרסאות בפועל: `package.json`.
 - טבלה פיזית אחת מתוכננת: `main.market_data`. אין טבלת מניות נפרדת, טבלת עסקאות, טבלת היסטוריה נפרדת או views שמורים. אין עמודות LAST/BID/ASK פיזיות.
-- השרת מפעיל מקור אחד בכל פעם: `synthetic` כברירת מחדל או `leumi` בהגדרה מפורשת. היסטוריית שני המקורות נשמרת באותה טבלה ומופרדת לפי מקור. מתאם נתוני השוק והבוקמרקלט מומשו ונבדקו מול דוגמאות בלבד; נדרשת בדיקה מקומית בממשק שוק מורשה ללא פרטי התחברות. המקור הסינתטי אינו נתוני שוק חיים.
-- הקוד עבר רגרסיה מבודדת, אך טרם הוכח שהסכמה נוצרת או שהשאילתות פועלות מול DuckDB אמיתי. דוגמאות SQL במסמך זה הן תבניות עיון שלא הורצו. אין להמציא תוצאות. ראו [שער QA](task-01-qa.md).
-- מקורות אמת: [DDL ומימוש SQL](../server/duck-store.mjs), [חוזה שדות](../browser/contract.mjs), [לוגיקת שמירה](../server/store-core.mjs), [מקור סינתטי](../browser/synthetic-source.mjs).
+- השרת מקבל פורמט שוק אחד ממשדר חיצוני. נדרשת בדיקה מקומית בממשק שוק מורשה ללא פרטי התחברות.
+- הקוד עבר רגרסיה מבודדת, אך טרם הוכח שהסכמה נוצרת או שהשאילתות פועלות מול DuckDB אמיתי. דוגמאות SQL במסמך זה הן תבניות עיון שלא הורצו. אין להמציא תוצאות. 
+- מקורות אמת: [DDL ומימוש SQL](../server/duck-store.mjs), [חוזה שדות](../browser/contract.mjs), [לוגיקת שמירה](../server/store-core.mjs).
 - תיעוד מקור היסטורי: [מילון שדות](leumi-api/fields/field-reference-he.md), [זמינות](leumi-api/fields/field-availability.md), [דוגמת JSON](leumi-api/samples/get-securities-data-record.json). זהו תיעוד תצפיתי ולא חוזה רשמי. MapHeat2 ונתוני metadata של התגובה אינם נשמרים כטבלאות או כעמודות במימוש הנוכחי.
 
-## 2. כל העמודות הפיזיות (17)
+## 2. כל העמודות הפיזיות (16)
 
 | שם | סוג ואילוצים ב-DDL | משמעות |
 |---|---|---|
-| `measurement_id` | `VARCHAR PRIMARY KEY` | מפתח ראשי; JSON כמחרוזת של [batch_id,security_id] בסינתטי ושל [source_kind,batch_id,security_id] בלאומי. מזהה מדידה, לא מזהה עסקה. |
-| `batch_id` | `VARCHAR NOT NULL` | מזהה קבוצת האיסוף; משותף לכל הניירות בקבוצה; אינדקס market_batch_idx ואינדקס משולב market_source_batch_idx על (source_kind,batch_id). |
+| `measurement_id` | `VARCHAR PRIMARY KEY` | מפתח ראשי; JSON כמחרוזת של [batch_id,security_id]. מזהה מדידה, לא מזהה עסקה. |
+| `batch_id` | `VARCHAR NOT NULL` | מזהה קבוצת האיסוף; משותף לכל הניירות בקבוצה; אינדקס market_batch_idx. |
 | `batch_hash` | `VARCHAR NOT NULL` | SHA-256 של מעטפת הקבוצה בקנוניזציה של מפתחות אובייקט; משמש לאימות שידור חוזר. |
-| `source_kind` | `VARCHAR NOT NULL` | מקור הנתונים: synthetic או leumi. |
-| `security_id` | `VARCHAR NOT NULL` | מזהה נייר כמחרוזת; SYN-0001 וכדומה בסינתטי, מזהה מספרי כמחרוזת בלאומי; תואם market.Key. אינו מזהה גלובלי בין מקורות. |
+| `security_id` | `VARCHAR NOT NULL` | מזהה נייר כמחרוזת; מזהה מספרי כמחרוזת; תואם market.Key. |
 | `security_name` | `VARCHAR` | שם נייר אם נמסר; NULL אם חסר או null מפורש. |
 | `security_name_present` | `BOOLEAN NOT NULL` | TRUE אם שדה השם התקבל, גם אם ערכו null. |
 | `measured_at` | `TIMESTAMPTZ NOT NULL` | זמן רכישת המדידה מהמקור, לפי האוסף, UTC; אינו זמן העסקה האחרונה. |
@@ -34,11 +33,11 @@
 | `market` | `JSON NOT NULL` | אובייקט JSON של שדות השוק המקוריים; לא עמודות SQL נפרדות. |
 | `source_times` | `JSON NOT NULL` | אובייקט JSON של זמני המקור כפי שנמסרו; לא מנורמל לזמן UTC. |
 
-גרעין הנתונים: שורה אחת = נייר אחד במדידה אחת. `measurement_id` ייחודי; `security_id` חוזר לאורך זמן. `batch_id` אינו ייחודי לשורה. ספירת שורות אינה מספר ניירות או מספר עסקאות. אותו ערך במחיר בשתי מדידות שונות הוא שתי רשומות תקינות. שידור חוזר זהה אינו מוסיף רשומות. קבוצות ריקות נדחות; קבוצות חלקיות נשמרות עם metadata חוזר בכל שורה. אין לסכום received_count/expected_count על פני שורות בלי לקבץ לפי (source_kind,batch_id); הדבר יכפיל את המספרים. סנן מקור גם בחיבור היסטוריות ובחלונות PARTITION BY. אם מקור אחד מסונן במפורש, מספיק לקבץ לפי batch_id בתוך אותו מקור.
+גרעין הנתונים: שורה אחת = נייר אחד במדידה אחת. `measurement_id` ייחודי; `security_id` חוזר לאורך זמן. `batch_id` אינו ייחודי לשורה. ספירת שורות אינה מספר ניירות או מספר עסקאות. אותו ערך במחיר בשתי מדידות שונות הוא שתי רשומות תקינות. שידור חוזר זהה אינו מוסיף רשומות. קבוצות ריקות נדחות; קבוצות חלקיות נשמרות עם metadata חוזר בכל שורה. אין לסכום received_count/expected_count על פני שורות בלי לקבץ לפי batch_id; הדבר יכפיל את המספרים.
 
 ## 3. שדות JSON בתוך market (60)
 
-שמות המפתחות רגישים לאותיות. הטיפוס בטבלה הוא JSON; הטיפוס להלן נצפה בדוגמת המקור ההיסטורית, **לא** אילוץ SQL או התחייבות לעתיד. Key נדרש בשני המקורות. יתר השדות יכולים להיעדר. בסינתטי מותרים ערכי scalar לפי החוזה; בלאומי Key, ItemType ושלושת שדות זמן המקור הם מחרוזות (או null בשדות שאינם Key), ויתר שדות השוק מספרים סופיים בטוחים לפי החוזה או null. אין להניח שכל שדה קיים. זמינות נמדדה ב-22.09.2026 ב-561 רשומות Equity בלבד; אינה זמינות שנמדדה במסד המקומי.
+שמות המפתחות רגישים לאותיות. הטיפוס בטבלה הוא JSON; הטיפוס להלן נצפה בדוגמת המקור ההיסטורית, **לא** אילוץ SQL או התחייבות לעתיד. Key נדרש. יתר השדות יכולים להיעדר. Key, ItemType ושלושת שדות זמן המקור הם מחרוזות (או null בשדות שאינם Key), ויתר שדות השוק מספרים סופיים בטוחים לפי החוזה או null. אין להניח שכל שדה קיים. זמינות נמדדה ב-22.09.2026 ב-561 רשומות Equity בלבד; אינה זמינות שנמדדה במסד המקומי.
 
 | מפתח מדויק | טיפוס בדוגמה | משמעות / הסתייגות | זמינות היסטורית |
 |---|---|---|---|
@@ -103,7 +102,7 @@
 | `GalumPrice` | null בדוגמה; סוג לא אומת | מחיר גלום לפי השם; פירוש ויחידות לא אומתו | 0%; 561 null |
 | `GalumChangePercentage` | null בדוגמה; סוג לא אומת | שינוי באחוזים במחיר גלום לפי השם; פירוש לא אומת | 0%; 561 null |
 
-אפשריים גם מפתחות הרחבה סינתטיים בשם `Synthetic...` לפי הביטוי המדויק בחוזה. אין להמציא שמות שדות או לטעון שקיימים בפועל. בפרט spelling כמו `DailyAvrageRate` נשמר ללא תיקון.
+אין להמציא שמות שדות או לטעון שקיימים בפועל. בפרט spelling כמו `DailyAvrageRate` נשמר ללא תיקון.
 
 ## 4. JSON נוספים וזמנים
 
@@ -112,7 +111,6 @@
 | `source_times.LastKnownRateDate` | זמן שער אחרון, מחרוזת מקור |
 | `source_times.trade_time` | זמן עסקה/עדכון, מחרוזת מקור |
 | `source_times.LastDealTimeOnly` | שעה בלבד; יכולה להיות ריקה |
-| `source_times.AsOfDate` | זמן מעטפת המקור; מותר רק בחוזה הסינתטי ואינו מיוצר במקור הסינתטי הנוכחי. אינו נשמר במתאם לאומי. |
 | `missing_ids[0]` וכו' | מזהה חסר; מערך באינדקס אפס |
 
 מקור השדות המקבילים ב-market וב-source_times חייב להיות עקבי כשהם קיימים בשניהם. אל תניח timezone או דיוק שניות של מחרוזות המקור. המדידה המקומית עשויה לחזור בכל שנייה אף שערך וזמן העסקה לא השתנו. זמן שמירה אינו זמן עסקה. סדר לפי measured_at לניתוח רכישה, received_at לקליטה, stored_at לטרנזקציות. השתמש ב-measurement_id כשובר שוויון דטרמיניסטי; אין להסיק ממנו סדר כרונולוגי. התייחס ל-TIMESTAMPTZ כנקודת זמן מוחלטת והמר תצוגה לאזור זמן מפורש (UTC או Asia/Jerusalem). אם בודקים תאריך מקומי, השתמש בגבולות יום מקומי, לא CAST שרירותי ל-DATE ב-timezone ברירת מחדל.
@@ -125,7 +123,7 @@
 - null, אפס, מחרוזת ריקה ומפתח חסר הם ארבעה מצבים שונים. `json_exists` בודק נוכחות, `json_type` מחזיר סוג JSON (כולל 'NULL' לערך JSON null), `json_extract_string` קורא טקסט. אל תשתמש ב-COALESCE למחיר או כמות חסרים כאילו היו 0.
 - שערים נשמרים ביחידות המקור. אל תחלק ב-100 או תכפיל ב-100 אוטומטית; היחידות תלויות בשדה ובנייר ולא אומתו באופן רשמי. `DailyNISRevenue` הוא שדה מחזור כספי לפי התיעוד, אך סקאלת המקור טעונה אימות. `BaseRateChangePercentage` אינו שינוי בדקה. נתונים יומיים מצטברים אינם נתונים לכל מדידה; אין לסכום אותם לאורך זמן. הפרש מצטברים צריך לבדוק גבולות יום ואיפוס.
 - לדוחות היסטוריים, קבע זמן ייחוס משותף לכל השורות; הצג את זמן הייחוס ואת סטיית זמני המדידה ממנו. אל תשתמש בנתון ישן כתחליף שקט לנתון עדכני. אם אין מספיק נתונים בחלון, הצג חסר. אין ליצור מדידות מלאכותיות להשלמת פערים.
-- סנן זמן ומקור מראש, הגבל פלט, השתמש ב-CTE לשדות נדרשים, הימנע מסריקה חוזרת ללא צורך. קיימים אינדקס batch_id ואינדקס משולב (source_kind,batch_id). אין להניח אינדקסים נוספים. ביצועי query על היסטוריה גדולה טרם נמדדו.
+- סנן זמן מראש, הגבל פלט, השתמש ב-CTE לשדות נדרשים, הימנע מסריקה חוזרת ללא צורך. קיים אינדקס batch_id. אין להניח אינדקסים נוספים. ביצועי query על היסטוריה גדולה טרם נמדדו.
 
 ## 6. דוגמאות SQL לקריאה ובדיקת איכות
 
@@ -143,23 +141,22 @@ DESCRIBE market_data;
 ### ב. תמונת מצב של המסד
 
 ```sql
-SELECT source_kind, count(*) AS measurements,
+SELECT count(*) AS measurements,
        count(DISTINCT security_id) AS distinct_securities,
        count(DISTINCT batch_id) AS batches,
        min(measured_at) AS first_measurement,
        max(measured_at) AS last_measurement,
        max(received_at) AS last_received,
        max(stored_at) AS last_transaction
-FROM market_data
-GROUP BY source_kind;
+FROM market_data;
 ```
 
-### ג. היסטוריה גולמית אחרונה של נייר סינתטי
+### ג. היסטוריה גולמית אחרונה של נייר לפי מזהה
 
 ```sql
 WITH anchor AS (
   SELECT max(measured_at) AS t
-  FROM market_data WHERE source_kind = 'synthetic'
+  FROM market_data
 )
 SELECT m.security_id, m.measured_at, m.received_at, m.stored_at,
        TRY_CAST(json_extract_string(m.market, '$.LastKnownRate') AS DOUBLE) AS last_rate,
@@ -167,8 +164,7 @@ SELECT m.security_id, m.measured_at, m.received_at, m.stored_at,
        TRY_CAST(json_extract_string(m.market, '$.SellLimit1') AS DOUBLE) AS ask1,
        m.market, m.source_times
 FROM market_data m CROSS JOIN anchor a
-WHERE m.source_kind = 'synthetic'
-  AND m.security_id = 'SYN-0001'
+WHERE m.security_id = '123456'
   AND m.measured_at BETWEEN a.t - INTERVAL '5 minutes' AND a.t
 ORDER BY m.measured_at, m.measurement_id;
 ```
@@ -188,7 +184,6 @@ SELECT CASE
   ELSE 'other_value'
 END AS value_state, count(*) AS rows
 FROM market_data
-WHERE source_kind = 'synthetic'
 GROUP BY 1 ORDER BY 1;
 ```
 
@@ -202,7 +197,6 @@ SELECT batch_id, count(*) AS actual_rows,
        bool_and(complete) AS complete,
        max(collected_at) AS collected_at
 FROM market_data
-WHERE source_kind = 'synthetic'
 GROUP BY batch_id
 ORDER BY collected_at DESC, batch_id
 LIMIT 20;
@@ -213,7 +207,7 @@ LIMIT 20;
 ```sql
 WITH recent AS (
   SELECT max(measured_at) AS t FROM market_data
-  WHERE source_kind = 'synthetic'
+ 
 ), gaps AS (
   SELECT security_id, measured_at,
          epoch_ms(measured_at) - epoch_ms(
@@ -222,8 +216,8 @@ WITH recent AS (
            )
          ) AS gap_ms
   FROM market_data CROSS JOIN recent
-  WHERE source_kind = 'synthetic'
-    AND measured_at BETWEEN t - INTERVAL '5 minutes' AND t
+ 
+  WHERE measured_at BETWEEN t - INTERVAL '5 minutes' AND t
 )
 SELECT security_id, count(gap_ms) AS intervals,
        median(gap_ms) AS median_ms, max(gap_ms) AS max_ms,
@@ -236,7 +230,7 @@ FROM gaps GROUP BY security_id ORDER BY security_id;
 ## 7. הנחיות קצרות לכל AI שמקבל את המסמך
 
 1. קרא את TASK.md ואת הסכמה בפועל לפני כתיבת SQL; אם יש סתירה, הקוד והמסד שנבדק הם מקור האמת.
-2. הגדר מהו הדוח, מקור הנתונים, זמן הייחוס, טווח הזמן, יחידות המדידה ומדיניות חסרים. השאר את הנתונים סינתטיים/היסטוריים; אין להסיק הוראות מסחר.
+2. הגדר מהו הדוח, זמן הייחוס, טווח הזמן, יחידות המדידה ומדיניות חסרים. עבוד על נתונים היסטוריים; אין להסיק הוראות מסחר.
 3. אל תבלבל בין JSON לעמודה פיזית, נייר למדידה, קליטה לעסקה, חלון זמן לשינוי יומי או מחיר אחרון לשערי הספר.
 4. בדוק על דוגמה קטנה עם NULL/אפס/חסר, כפילויות, זמנים זהים, מסד ריק והיסטוריה חלקית. אם לא ניתן להריץ, ציין במפורש שלא נבדק.
 5. החזר SQL, הסבר קצר של הפלט והנחותיו; אל תציג תוצאות שלא נקראו מהמסד. אין שינוי בסכמה, עורך SQL או תשתית AI חדשה במסגרת מסמך זה.

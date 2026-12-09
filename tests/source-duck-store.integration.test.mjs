@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import {mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {DuckDBInstance} from "@duckdb/node-api";
 import {openDuckStore} from "../server/duck-store.mjs";
 import {buildBatch} from "../browser/collector.mjs";
 
 // Invented fixtures only; never open the normal history database.
-const dir=await mkdtemp(join(tmpdir(),"marketflow-sources-"));
+const dir=await mkdtemp(join(tmpdir(),"marketflow-interval-"));
 const path=join(dir,"fixture.duckdb");
 const base=Date.parse("2026-01-01T10:00:00.000Z");
 const time=ms=>new Date(base+ms).toISOString();
@@ -29,7 +28,7 @@ try{
   store=await openDuckStore(path);
   const v2=await store.dashboard({limit:10,offset:0});
   assert.equal(v2.total,"3");assert.equal(v2.measurementIntervalMs,5000);
-assert.equal(v2.measuredAt,time(7000));
+  assert.equal(v2.measuredAt,time(7000));
   const p=await store.dashboard({limit:1,offset:1});assert.equal(p.rows.length,1);
   const original=v2.rows.find(x=>x.batchId==="same"&&x.securityId==="123456");
   assert.equal(original.market.DailyDealsQuantity,0);assert.equal(original.market.BuyLimit1,null);assert.equal(original.market.LastDealTimeOnly,"");

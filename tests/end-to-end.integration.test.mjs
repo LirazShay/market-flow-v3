@@ -33,7 +33,6 @@ async function json(route){
 async function startServer(){
   stdout="";stderr="";
   const env={...process.env,MARKETFLOW_DB_PATH:path};
-  delete env.MARKETFLOW_MARKET_ORIGIN;delete env.MARKETFLOW_LOCAL_TOKEN;
   child=spawn(process.execPath,["server/start.mjs"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
   const proc=child;
   let spawnError;
