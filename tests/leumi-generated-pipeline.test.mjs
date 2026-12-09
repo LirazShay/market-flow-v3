@@ -8,7 +8,7 @@ async function reviewGeneratedPipeline(bundle){
  const checks=[];const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
  const clone=x=>JSON.parse(JSON.stringify(x));
  const origin="https://market.example.invalid";
- const config=createIngressConfig({sourceKind:"leumi",marketOrigin:origin});
+ const config=createIngressConfig({sourceKind:"leumi"});
  let clock=Date.parse("2026-01-01T12:00:00.000Z"),serial=0,rows=[],tx=null,releaseCommit,holdCommit=new Promise(resolve=>releaseCommit=resolve),commits=0;
  class FakeDate extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return clock;}}
  const db={async begin(){tx=clone(rows);},async lookup(id,kind){return clone(tx.filter(r=>r.batch_id===id&&r.source_kind===kind));},async insert(input){tx.push(...clone(input).map(r=>({...r,stored_at:new FakeDate().toISOString()})));},async commit(){if(holdCommit)await holdCommit;rows=tx;tx=null;commits++;},async rollback(){tx=null;},async count(kind){return String(rows.filter(r=>r.source_kind===kind).length);},async dashboard(page){return {...page,rows:clone(rows.filter(r=>r.source_kind===page.sourceKind).slice(page.offset,page.offset+page.limit))};},async close(){}};

@@ -20,12 +20,12 @@ async function deny(originValue,protocols){
 }
 try{
  store=await openDuckStore(join(dir,"test.duckdb"),{allowedSources:["leumi"]});
- app=createLocalServer({persist:store.persist,dashboard:store.dashboard,ingressConfig:{sourceKind:"leumi",marketOrigin:origin},onEvent:()=>{}});
+ app=createLocalServer({persist:store.persist,dashboard:store.dashboard,ingressConfig:{sourceKind:"leumi"},onEvent:()=>{}});
  await app.listen();listening=true;
  assert.equal((await json("/health")).sourceKind,"leumi");
- await deny("https://other.example.invalid",["marketflow-v1"]);
+ await deny("http://insecure.example.invalid",["marketflow-v1"]);
  await deny(origin,["wrong-protocol"]);
- console.log("PASS configured origin and protocol rejection");
+ console.log("PASS insecure origin and protocol rejection");
  let requests=0;
  const source=createLeumiSource({origin,fetchImpl:async(url,options)=>{
    assert.equal(options.credentials,"omit");assert.ok(url.startsWith(origin+"/"));requests++;

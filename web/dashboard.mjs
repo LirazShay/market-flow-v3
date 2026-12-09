@@ -1,18 +1,19 @@
 import {startSyntheticClient} from "../browser/synthetic-client.mjs";
 import {displayValue,marketColumns,requireSourceView} from "./display.mjs";
 import {createRefreshController} from "./refresh-controller.mjs";
-function mountDashboard({document,fetch,schedule=setInterval,startClient=startSyntheticClient,timeoutSignal=()=>AbortSignal.timeout(4000),eventTarget=typeof window==="undefined"?null:window}){
+function mountDashboard({document,fetch,schedule=setInterval,startClient=startSyntheticClient,timeoutSignal=()=>AbortSignal.timeout(4000),eventTarget=typeof window==="undefined"?null:window,testMode=true}){
 const $=id=>document.getElementById(id);
 const put=(id,value)=>{$(id).textContent=value??"—";};
-let selectedSource="synthetic",ingressSource=null,client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false,viewRevision=0;
+let selectedSource=testMode?"synthetic":"leumi",ingressSource=null,client=null,offset=0,readFailed=false,clientFailure=null,serverFailure=null,tableKey=null,tableFailed=false,viewRevision=0;
 function errors(){
   const all=[readFailed?"קריאה ממסד הנתונים נכשלה; הערכים המוצגים עשויים להיות ישנים.":null,serverFailure].filter(Boolean);
   $("error").hidden=!all.length;put("error",all.join("\n"));
-  $("collector-error").hidden=!clientFailure;put("collector-error",clientFailure);
+  if(testMode){$("collector-error").hidden=!clientFailure;put("collector-error",clientFailure);}
 }
 let leaveWarning=false;
 function warnBeforeLeave(event){if((client?.state().pendingBatches??0)>0){event.preventDefault();event.returnValue="";}}
 function controls(){
+  if(!testMode)return;
   $("start").disabled=!!client||ingressSource!=="synthetic";$("count").disabled=$("start").disabled;
   $("stop").disabled=!client||!client.state().running;
   $("resume").disabled=!client||client.state().running||ingressSource!=="synthetic";
@@ -30,9 +31,11 @@ function onEvent(e){
   if(["error","invalid-batch","overflow","rejected","disconnected","skipped","cancelled"].includes(e.type))clientFailure="אירוע משדר אחרון: "+e.type+" "+(e.reason??e.message??"");
   errors();controls();
 }
+if(testMode){
 $("start").onclick=()=>{if(ingressSource!=="synthetic")return;const count=Number($("count").value);if(!Number.isInteger(count)||count<1||count>10000){clientFailure="יש להזין מספר שלם בין 1 ל־10000";errors();return;}try{clientFailure=null;client=startClient({count,onEvent});errors();controls();}catch{clientFailure="הפעלת משדר נכשלה";errors();}};
 $("stop").onclick=()=>{client?.stop();controls();};
 $("resume").onclick=()=>{if(ingressSource!=="synthetic")return;try{client?.resume();}catch{clientFailure="חידוש האיסוף נכשל";errors();}controls();};
+}
 function cell(tag,value){const node=document.createElement(tag);node.textContent=String(value??"—");return node;}
 function renderMetrics(data,meta){
   ingressSource=data.ingressSourceKind;
@@ -67,6 +70,7 @@ function renderRows(data){
   nextDisabled=BigInt(offset+data.rows.length)>=BigInt(data.total)||data.rows.length===0;
 }
 const controller=createRefreshController({
+  sourceKind:selectedSource,
   request:async({limit,offset,sourceKind})=>{
     const response=await fetch("/api/dashboard?limit="+limit+"&offset="+offset+"&sourceKind="+encodeURIComponent(sourceKind),{cache:"no-store",signal:timeoutSignal()});
     if(!response.ok)throw Error("HTTP "+response.status);
@@ -86,7 +90,7 @@ function clearSourceView(){
   put("history-title","היסטוריית מדידות — "+sourceLabel(selectedSource));put("source-status","טוען מצב מקור");
   put("read-status","טוען מדדים למקור הנבחר");put("table-status","טוען היסטוריה למקור הנבחר");errors();
 }
-$("source-kind").onchange=()=>{
+if(testMode)$("source-kind").onchange=()=>{
   const next=$("source-kind").value;if(next===selectedSource)return;
   if(next!=="synthetic"&&next!=="leumi"){$("source-kind").value=selectedSource;return;}
   selectedSource=next;clearSourceView();controller.selectSource(next,Number($("limit").value));
@@ -99,6 +103,6 @@ $("reload").onclick=()=>navigate(controller.state().offset);
 $("limit").onchange=()=>navigate(0);
 void controller.refresh();schedule(controller.refresh,1000);
 }
-if(typeof document!=="undefined")mountDashboard({document,fetch});
+if(typeof document!=="undefined")mountDashboard({document,fetch,testMode:false});
 export {mountDashboard};
 

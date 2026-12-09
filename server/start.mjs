@@ -3,7 +3,7 @@ import { openDuckStore } from "./duck-store.mjs";
 import {createIngressConfig} from "./ingress-config.mjs";
 let store,app;
 try{
-  const config=createIngressConfig({sourceKind:process.env.MARKETFLOW_SOURCE??"synthetic",marketOrigin:process.env.MARKETFLOW_MARKET_ORIGIN});
+  const config=createIngressConfig({sourceKind:process.argv.includes("--synthetic-test")?"synthetic":"leumi"});
   store=await openDuckStore(process.env.MARKETFLOW_DB_PATH||"data/market.duckdb",{allowedSources:[config.sourceKind]});
   app=createLocalServer({persist:store.persist,dashboard:store.dashboard,ingressConfig:config});
   await app.listen();

@@ -35,7 +35,7 @@ async function startServer(){
   stdout="";stderr="";
   const env={...process.env,MARKETFLOW_DB_PATH:path,MARKETFLOW_SOURCE:"synthetic"};
   delete env.MARKETFLOW_MARKET_ORIGIN;delete env.MARKETFLOW_LOCAL_TOKEN;
-  child=spawn(process.execPath,["server/start.mjs"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
+  child=spawn(process.execPath,["server/start.mjs","--synthetic-test"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
   const proc=child;
   let spawnError;
   proc.on("error",e=>{spawnError=e;});
