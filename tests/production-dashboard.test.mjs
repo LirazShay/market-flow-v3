@@ -6,7 +6,7 @@ async function reviewProductionView(){
  els.limit.value="25";
  const doc={getElementById:id=>{if(!els[id])throw Error("Unexpected element "+id);return els[id];},createElement:()=>({children:[],append(...items){this.children.push(...items);}})};
  let requests=[],tick;
- mountDashboard({document:doc,testMode:false,schedule:fn=>{tick=fn;},timeoutSignal:()=>undefined,startClient:()=>{throw Error("Unexpected simulator");},fetch:url=>new Promise(resolve=>requests.push({url,resolve}))});
+ mountDashboard({document:doc,schedule:fn=>{tick=fn;},timeoutSignal:()=>undefined,fetch:url=>new Promise(resolve=>requests.push({url,resolve}))});
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  const payload={sourceKind:"leumi",ingressSourceKind:"leumi",connected:0,ingress:{rowsPerSecond:0,last:null},lastError:null,total:"0",receivedRate:0,storedRate:0,measurementIntervalMs:null,last:null,readAt:"fixture",offset:0,limit:25,rows:[]};
  const reply=(i,data)=>requests[i].resolve({ok:true,json:async()=>data});

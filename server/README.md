@@ -36,3 +36,5 @@ All nine saved logic suites passed isolated re-execution (182 assertions); nativ
 ## SQL reference for AI and developers
 
 See [DuckDB schema and query guide](../docs/duckdb-ai-reference.md) for the complete physical and JSON field dictionary, provenance, null semantics and read-only query templates.
+
+**Current receiver simplification:** normal startup has one fixed market message format, no sender origin check, no alternate launch mode, no browser simulator assets. Legacy schema helpers and tests remain temporarily for compatibility with historical data. Native tests use external fixtures and disposable files. Existing rows are not modified.

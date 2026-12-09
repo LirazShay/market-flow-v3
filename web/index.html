@@ -5,7 +5,7 @@
 
 <p id="error" role="alert" hidden></p><p id="read-status" role="status">טרם נקראו נתונים</p>
 <section class="metrics" aria-label="נתוני קליטה">
-<div><span>מצב חיבור המקור המוצג</span><strong id="connection">—</strong></div>
+<div><span>מצב חיבור המשדר</span><strong id="connection">—</strong></div>
 <div><span>רשומות שמורות</span><strong id="total">—</strong></div>
 <div><span>ניירות בקבוצה האחרונה שנשמרה</span><strong id="coverage">—</strong></div>
 <div><span>קליטה תקינה בשרת / שנ׳ (כולל שידור חוזר)</span><strong id="ingress-rate">—</strong></div>
@@ -14,5 +14,5 @@
 <div><span>מרווח מדידות חציוני (ms)</span><strong id="interval">—</strong></div>
 </section>
 <section class="panel times"><div>מדידה אחרונה <b id="measured">—</b></div><div>קליטה תקינה אחרונה בשרת <b id="ingress-last">—</b> <b id="ingress-count">—</b></div><div>קליטה אחרונה של רשומה שמורה <b id="received">—</b></div><div>זמן תחילת טרנזקציית השמירה האחרונה <b id="stored">—</b></div><div>חסרים בקבוצה האחרונה <b id="missing">—</b></div><div>קצב קליטה חי: חלון של 10 שניות קלנדריות כולל השנייה הנוכחית, מתאפס בהפעלה מחדש. קצב עדכון המקור: לא נמדד; זמני המקור מוצגים בכל רשומה.</div></section>
-<section class="panel"><h2 id="history-title">היסטוריית מדידות — לאומי</h2><div class="controls"><button id="latest">אחרונות</button><button id="prev" disabled>הקודם</button><button id="next" disabled>הבא</button><button id="reload">רענן עמוד</button><label>גודל עמוד <select id="limit"><option>25</option><option>50</option><option>100</option></select></label><span id="page">—</span><span id="table-status" role="status">טרם נקראה טבלה</span></div><p>העמוד הראשון מתרענן אוטומטית. עימוד היסטורי עשוי להשתנות עם הגעת רשומות חדשות.</p><div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div><p>בחרו ״פרטים״ לכל השדות, זמני המקור ומזהי המדידה. מחרוזות מוצגות במירכאות, null ואפס ללא מירכאות, ושדה חסר מסומן בנפרד.</p><details id="detail" hidden><summary>פרטי הרשומה שנבחרה — תמונת מצב בעת הבחירה</summary><pre id="raw" dir="ltr"></pre></details></section>
+<section class="panel"><h2 id="history-title">היסטוריית מדידות</h2><div class="controls"><button id="latest">אחרונות</button><button id="prev" disabled>הקודם</button><button id="next" disabled>הבא</button><button id="reload">רענן עמוד</button><label>גודל עמוד <select id="limit"><option>25</option><option>50</option><option>100</option></select></label><span id="page">—</span><span id="table-status" role="status">טרם נקראה טבלה</span></div><p>העמוד הראשון מתרענן אוטומטית. עימוד היסטורי עשוי להשתנות עם הגעת רשומות חדשות.</p><div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div><p>בחרו ״פרטים״ לכל השדות, זמני המקור ומזהי המדידה. מחרוזות מוצגות במירכאות, null ואפס ללא מירכאות, ושדה חסר מסומן בנפרד.</p><details id="detail" hidden><summary>פרטי הרשומה שנבחרה — תמונת מצב בעת הבחירה</summary><pre id="raw" dir="ltr"></pre></details></section>
 </main><script type="module" src="/dashboard.mjs"></script></body></html>

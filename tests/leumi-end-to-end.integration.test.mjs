@@ -20,12 +20,11 @@ async function deny(originValue,protocols){
 }
 try{
  store=await openDuckStore(join(dir,"test.duckdb"),{allowedSources:["leumi"]});
- app=createLocalServer({persist:store.persist,dashboard:store.dashboard,ingressConfig:{sourceKind:"leumi"},onEvent:()=>{}});
+ app=createLocalServer({persist:store.persist,dashboard:store.dashboard,onEvent:()=>{}});
  await app.listen();listening=true;
  assert.equal((await json("/health")).sourceKind,"leumi");
- await deny("http://insecure.example.invalid",["marketflow-v1"]);
  await deny(origin,["wrong-protocol"]);
- console.log("PASS insecure origin and protocol rejection");
+ console.log("PASS protocol rejection");
  let requests=0;
  const source=createLeumiSource({origin,fetchImpl:async(url,options)=>{
    assert.equal(options.credentials,"omit");assert.ok(url.startsWith(origin+"/"));requests++;
@@ -34,11 +33,11 @@ try{
  }});
  let confirmed=false;
  // A single real acquisition, independent of storage speed; no periodic load.
- client=startLeumiClient({origin,source,collectorFactory:opts=>createCollector({...opts,schedule:()=>1,cancel:()=>{}}),socketFactory:(url,protocols)=>{socket=new WebSocket(url,protocols,{origin});return socket;},onEvent:e=>{if(e.type==="persisted"){confirmed=true;client.stop();}}});
+ client=startLeumiClient({origin,source,collectorFactory:opts=>createCollector({...opts,schedule:()=>1,cancel:()=>{}}),socketFactory:(url,protocols)=>{socket=new WebSocket(url,protocols,{origin:"http://fixture.example.invalid"});return socket;},onEvent:e=>{if(e.type==="persisted"){confirmed=true;client.stop();}}});
  await until(()=>confirmed,"durable fixture acknowledgement");
  assert.equal(requests,2);assert.equal(client.state().confirmedBatches,1);assert.equal(client.state().pendingBatches,0);
  const view=await json("/api/dashboard?sourceKind=leumi");
  assert.equal(view.total,"1");assert.equal(view.ingressSourceKind,"leumi");assert.equal(view.last.expectedCount,2);assert.deepEqual(view.last.missingIds,["100002"]);assert.equal(view.rows[0].market.LastKnownRate,0);assert.equal(view.rows[0].market.BuyLimit1,null);
- const other=await json("/api/dashboard?sourceKind=synthetic");assert.equal(other.total,"0");assert.equal(other.ingress,null);assert.equal(other.connected,0);
+ assert.equal((await fetch(base+"/api/dashboard?sourceKind=synthetic")).status,400);
  console.log("PASS local WebSocket, adapter fixture, durable DuckDB ACK and source-scoped HTTP view");
 }finally{client?.stop();socket?.terminate();try{if(listening)await app.close();}finally{try{if(store)await store.close();}finally{await rm(dir,{recursive:true,force:true});}}}

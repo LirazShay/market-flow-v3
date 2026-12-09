@@ -1,4 +1,4 @@
-import {createIngressConfig,allowConfiguredUpgrade} from "../server/ingress-config.mjs";
+import {allowConfiguredUpgrade} from "../server/ingress-config.mjs";
 import {startLeumiClient} from "../browser/leumi-client.mjs";
 import {runLeumiBookmarklet} from "../browser/leumi-bookmarklet-entry.mjs";
 import {buildLeumiBookmarklet} from "../browser/bookmarklet-build.mjs";
@@ -6,13 +6,11 @@ async function reviewBookmarklet(){
  const checks=[];const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
  const rejects=fn=>{try{fn();return false;}catch{return true;}};
  const origin="https://market.example.invalid";
- const cfg=createIngressConfig({sourceKind:"leumi"});
  const good={host:"127.0.0.1:8765",origin,path:"/ingest",protocols:"marketflow-v1"};
- check(allowConfiguredUpgrade(good,cfg),"HTTPS market origin accepted without key or configuration");
- check(allowConfiguredUpgrade({...good,origin:"https://another.example.invalid"},cfg),"different HTTPS origin accepted");
- for(const changed of [{origin:"http://insecure.example.invalid"},{origin:"null"},{origin:"https://example.invalid/path"},{origin:undefined},{protocols:undefined},{protocols:"wrong-protocol"},{path:"/ingest?x=1"},{host:"localhost:8765"}])check(!allowConfiguredUpgrade({...good,...changed},cfg),"invalid handshake rejected "+JSON.stringify(changed).replace(/a{64}|b{64}/g,"[fixture]"));
- const baseline=createIngressConfig();check(baseline.sourceKind==="synthetic"&&!allowConfiguredUpgrade(good,baseline)&&allowConfiguredUpgrade({host:good.host,origin:"http://127.0.0.1:8765",path:good.path},baseline),"synthetic default stays local");
- check(rejects(()=>createIngressConfig({sourceKind:"unknown"}))&&cfg.sourceKind==="leumi"&&!Object.hasOwn(cfg,"marketOrigin"),"source validation without origin configuration");
+ check(allowConfiguredUpgrade(good),"HTTPS market origin accepted without key or configuration");
+ check(allowConfiguredUpgrade({...good,origin:"https://another.example.invalid"}),"different HTTPS origin accepted");
+ for(const value of ["http://fixture.example.invalid","null",undefined])check(allowConfiguredUpgrade({...good,origin:value}),"local receiver ignores sender origin");
+ for(const changed of [{protocols:undefined},{protocols:"wrong-protocol"},{protocols:"marketflow-v1, extra"},{path:"/ingest?x=1"},{host:"localhost:8765"}])check(!allowConfiguredUpgrade({...good,...changed}),"invalid handshake rejected "+JSON.stringify(changed).replace(/a{64}|b{64}/g,"[fixture]"));
  let connected=false,running=false,pendingBatches=0,starts=0,stops=0,senderOptions,collectorOptions,protocols;
  const sender={start(){running=true;},stop(){running=false;connected=false;},enqueue(){pendingBatches++;},state(){return {running,connected,pendingBatches};}};
  const app=startLeumiClient({origin,source:async()=>({}),collectorFactory:o=>{collectorOptions=o;return {start(){starts++;},stop(){stops++;}};},senderFactory:o=>{senderOptions=o;return sender;},socketFactory:(url,p)=>{protocols=p;return {};}}); 

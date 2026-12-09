@@ -2,16 +2,16 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { WebSocketServer } from "ws";
 import { marketFields, handleBatch } from "./protocol.mjs";
-import {createIngressConfig,allowConfiguredUpgrade} from "./ingress-config.mjs";
+import {allowConfiguredUpgrade} from "./ingress-config.mjs";
 import { parsePage } from "./dashboard-core.mjs";
 import {createIngressGate} from "./ingress-gate.mjs";
 import {createIngressMetrics} from "./ingress-metrics.mjs";
 
 const HOST = "127.0.0.1", PORT = 8765, MAX_BYTES = 4 * 1024 * 1024;
-const staticFiles = new Set(["contract.mjs","collector.mjs","synthetic-source.mjs","websocket-sender.mjs","synthetic-client.mjs"]);
+const staticFiles = new Set(["contract.mjs"]);
 
-export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event),ingressConfig={}}={}) {
-  const config=createIngressConfig(ingressConfig),INGRESS_SOURCE=config.sourceKind;
+export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
+  const INGRESS_SOURCE="leumi";
   let lastError=null, readBusy=false, closing=false, closePromise;
   const gate=createIngressGate(), ingress=createIngressMetrics();
   const connected=()=>[...wss.clients].filter(ws=>ws.readyState===1).length;
@@ -35,7 +35,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
     try{url=new URL(req.url,"http://127.0.0.1:8765");}catch{res.writeHead(400).end();return;}
     if(url.pathname==="/api/dashboard"){
       let page;
-      try{if(!url.searchParams.has("sourceKind"))url.searchParams.set("sourceKind",INGRESS_SOURCE);page=parsePage(url.searchParams);}catch{res.writeHead(400).end("Invalid pagination");return;}
+      try{if(url.searchParams.has("sourceKind")&&url.searchParams.get("sourceKind")!==INGRESS_SOURCE)throw Error("Unsupported input format");if(!url.searchParams.has("sourceKind"))url.searchParams.set("sourceKind",INGRESS_SOURCE);page=parsePage(url.searchParams);}catch{res.writeHead(400).end("Invalid pagination");return;}
       if(!dashboard){res.writeHead(503).end("Storage unavailable");return;}
       if(readBusy){res.writeHead(429).end("Dashboard read in progress");return;}
       readBusy=true;
@@ -67,9 +67,9 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       res.end(content);
     }catch{res.writeHead(500).end();}
   });
-  const wss=new WebSocketServer({noServer:true,maxPayload:MAX_BYTES,perMessageDeflate:false,...(INGRESS_SOURCE==="leumi"?{handleProtocols:protocols=>protocols.has("marketflow-v1")?"marketflow-v1":false}:{})});
+  const wss=new WebSocketServer({noServer:true,maxPayload:MAX_BYTES,perMessageDeflate:false,handleProtocols:protocols=>protocols.has("marketflow-v1")?"marketflow-v1":false});
   server.on("upgrade",(req,socket,head)=>{
-    if(closing||!allowConfiguredUpgrade({host:req.headers.host,origin:req.headers.origin,path:req.url,protocols:req.headers["sec-websocket-protocol"]},config)||req.socket.remoteAddress!==HOST||wss.clients.size>=1){
+    if(closing||!allowConfiguredUpgrade({host:req.headers.host,origin:req.headers.origin,path:req.url,protocols:req.headers["sec-websocket-protocol"]})||req.socket.remoteAddress!==HOST||wss.clients.size>=1){
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");return;
     }
     wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws));

@@ -7,9 +7,8 @@ import {fileURLToPath} from "node:url";
 import {setTimeout as sleep} from "node:timers/promises";
 import WebSocket from "ws";
 import {DuckDBInstance} from "@duckdb/node-api";
-import {openDuckStore} from "../server/duck-store.mjs";
 import {createCollector,buildBatch} from "../browser/collector.mjs";
-import {createSyntheticSource,fields} from "../browser/synthetic-source.mjs";
+
 import {createWebSocketSender} from "../browser/websocket-sender.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -33,9 +32,9 @@ async function json(route){
 }
 async function startServer(){
   stdout="";stderr="";
-  const env={...process.env,MARKETFLOW_DB_PATH:path,MARKETFLOW_SOURCE:"synthetic"};
+  const env={...process.env,MARKETFLOW_DB_PATH:path};
   delete env.MARKETFLOW_MARKET_ORIGIN;delete env.MARKETFLOW_LOCAL_TOKEN;
-  child=spawn(process.execPath,["server/start.mjs","--synthetic-test"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
+  child=spawn(process.execPath,["server/start.mjs"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
   const proc=child;
   let spawnError;
   proc.on("error",e=>{spawnError=e;});
@@ -61,7 +60,7 @@ async function stopServer(){
   child=null;
 }
 async function connectRaw(){
-  const ws=new WebSocket("ws://127.0.0.1:8765/ingest",{origin:base});
+  const ws=new WebSocket("ws://127.0.0.1:8765/ingest",["marketflow-v1"],{origin:base});
   socket=ws;
   let failure=null;ws.on("error",e=>{failure=e;});
   await until(()=>{if(failure)throw failure;return ws.readyState===WebSocket.OPEN;},"raw websocket open");
@@ -88,16 +87,17 @@ try{
   assert.equal(d.total,"0");assert.deepEqual(d.rows,[]);assert.equal(d.last,null);assert.equal(d.ingress.last,null);assert.equal(d.ingress.rowsPerSecond,0);
   const home=await fetch(base+"/",{signal:AbortSignal.timeout(3000)});
   assert.equal(home.status,200);assert.match(await home.text(),/MarketFlow V3/);
-  for(const asset of ["/dashboard.mjs","/display.mjs","/refresh-controller.mjs","/dashboard.css","/browser/contract.mjs","/browser/collector.mjs","/browser/synthetic-source.mjs","/browser/websocket-sender.mjs","/browser/synthetic-client.mjs"]){
+  for(const asset of ["/dashboard.mjs","/display.mjs","/refresh-controller.mjs","/dashboard.css","/browser/contract.mjs"]){
     const response=await fetch(base+asset,{signal:AbortSignal.timeout(3000)});
     assert.equal(response.status,200,asset);assert.ok((await response.text()).length>0,asset);
   }
   assert.equal((await fetch(base+"/api/dashboard?limit=101",{signal:AbortSignal.timeout(3000)})).status,400);
   console.log("PASS startup, empty DB and dashboard route");
 
-  const source=createSyntheticSource({fields,count:561});
-  sender=createWebSocketSender({socketFactory:url=>new WebSocket(url,{origin:base}),onEvent:e=>events.push({...e,observedAt:Date.now()})});
-  collector=createCollector({source,send:batch=>{
+  const fixtureSource=({count})=>async()=>{const measuredAt=new Date().toISOString(),expectedIds=Array.from({length:count},(_,i)=>String(100001+i));return {expectedIds,records:expectedIds.map(securityId=>({securityId,measuredAt,market:{Key:securityId,LastKnownRate:100,DailyDealsQuantity:0,BuyLimit1:null,LastDealTimeOnly:"",BuyVolume1:0},sourceTimes:{LastDealTimeOnly:""}}))}};
+  const source=fixtureSource({count:561});
+  sender=createWebSocketSender({sourceKind:"leumi",socketFactory:url=>new WebSocket(url,["marketflow-v1"],{origin:base}),onEvent:e=>events.push({...e,observedAt:Date.now()})});
+  collector=createCollector({sourceKind:"leumi",source,send:batch=>{
     batches.push(batch);
     sender.enqueue(batch);
     if(batches.length===4)collector.stop();
@@ -114,7 +114,7 @@ try{
   assert.equal(events.some(e=>["error","invalid-batch","overflow","rejected","skipped"].includes(e.type)),false);
   const gaps=batches.slice(1).map((b,i)=>Date.parse(b.records[0].measuredAt)-Date.parse(batches[i].records[0].measuredAt));
   console.log("Measured acquisition gaps (ms):",gaps,"mean:",gaps.reduce((a,b)=>a+b,0)/gaps.length);
-  assert.ok(gaps.every(g=>g>=750&&g<=1500),"short synthetic cadence outside acceptance range");
+  assert.ok(gaps.every(g=>g>=750&&g<=1500),"short fixture cadence outside acceptance range");
   d=await json("/api/dashboard?limit=100&offset=0");
   assert.equal(d.total,"2244");assert.equal(d.rows.length,100);assert.equal(d.last.receivedCount,561);
   assert.equal(d.last.complete,true);assert.ok(d.measurementIntervalMs>=750&&d.measurementIntervalMs<=1500);
@@ -131,15 +131,15 @@ try{
   assert.equal((await roundTrip(ws,changed)).code,"BATCH_CONFLICT");
   const invalid=structuredClone(replay);invalid.receivedCount=0;
   assert.equal((await roundTrip(ws,invalid)).code,"INVALID_BATCH");
-  const raw=await createSyntheticSource({fields,count:3})();
-  raw.records.pop();delete raw.records[0].market.BuyVolume1;raw.records[0].market.SyntheticExtra=17;
-  const partial={type:"batch",...buildBatch(raw,"native-partial",new Date().toISOString())};
+  const raw=await fixtureSource({count:3})();
+  raw.records.pop();delete raw.records[0].market.BuyVolume1;raw.records[0].market.LastKnownRate=17;
+  const partial={type:"batch",...buildBatch(raw,"native-partial",new Date().toISOString(),"leumi")};
   assert.equal((await roundTrip(ws,partial)).persistedCount,2);
   d=await json("/api/dashboard");
-  assert.equal(d.total,"2246");assert.equal(d.last.complete,false);assert.deepEqual(d.last.missingIds,["SYN-0003"]);
-  const row=d.rows.find(r=>r.batchId==="native-partial"&&r.securityId==="SYN-0001");
+  assert.equal(d.total,"2246");assert.equal(d.last.complete,false);assert.deepEqual(d.last.missingIds,["100003"]);
+  const row=d.rows.find(r=>r.batchId==="native-partial"&&r.securityId==="100001");
   assert.equal(row.market.DailyDealsQuantity,0);assert.equal(row.market.BuyLimit1,null);
-  assert.equal(row.market.LastDealTimeOnly,"");assert.equal(row.market.SyntheticExtra,17);
+  assert.equal(row.market.LastDealTimeOnly,"");assert.equal(row.market.LastKnownRate,17);
   assert.equal(Object.hasOwn(row.market,"BuyVolume1"),false);
   await disconnectRaw();
   d=await json("/api/dashboard");
@@ -162,37 +162,9 @@ try{
   assert.equal((await json("/api/dashboard")).total,"2246");
   await disconnectRaw();
   console.log("PASS independent DuckDB count, process restart and replay");
-  // Additional-source history is invented and confined to this temporary test DB.
-  await stopServer();
-  const t="2026-01-01T10:00:01.000Z",id="123456";
-  const fixture={type:"batch",...buildBatch({expectedIds:[id],records:[{securityId:id,measuredAt:t,
-    market:{Key:id,LastKnownRate:100},sourceTimes:{}}]},replay.batchId,t,"leumi")};
-  const fixtureStore=await openDuckStore(path,{allowedSources:["synthetic","leumi"]});
-  try{assert.equal((await fixtureStore.persist(fixture)).persistedCount,1);}finally{await fixtureStore.close();}
-  await startServer();
-  const syntheticView=await json("/api/dashboard?sourceKind=synthetic&limit=25&offset=0");
-  assert.equal(syntheticView.total,"2246");assert.equal(syntheticView.sourceKind,"synthetic");
-  assert.ok(syntheticView.rows.every(row=>row.sourceKind==="synthetic"));
-  const other=await json("/api/dashboard?sourceKind=leumi&limit=25&offset=0");
-  assert.equal(other.sourceKind,"leumi");assert.equal(other.ingressSourceKind,"synthetic");
-  assert.equal(other.total,"1");assert.equal(other.rows.length,1);
-  assert.equal(other.rows[0].measurementId,fixture.records[0].measurementId);
-  assert.equal(other.rows[0].market.LastKnownRate,100);
-  assert.equal(other.measurementIntervalMs,null);assert.equal(other.connected,0);
-  assert.equal(other.ingress,null);assert.equal(other.lastError,null);
-  for(const query of ["sourceKind=unknown","sourceKind=leumi&sourceKind=synthetic","sourceKind="]){
-    assert.equal((await fetch(base+"/api/dashboard?"+query,{signal:AbortSignal.timeout(3000)})).status,400);
-  }
-  const local=await connectRaw();
-  assert.equal((await roundTrip(local,fixture)).code,"INVALID_BATCH");
-  const activeView=await json("/api/dashboard?sourceKind=synthetic");
-  const inactiveView=await json("/api/dashboard?sourceKind=leumi");
-  assert.equal(activeView.connected,1);assert.equal(activeView.lastError.code,"INVALID_BATCH");
-  assert.equal(inactiveView.connected,0);assert.equal(inactiveView.lastError,null);assert.equal(inactiveView.ingress,null);
-  assert.equal(activeView.total,"2246");assert.equal(inactiveView.total,"1");
-  await disconnectRaw();
-  console.log("PASS source-scoped HTTP reads and inactive telemetry, with disposable history and production ingress denial");
-  console.log("PASS synthetic end-to-end smoke test");
+  for(const query of ["sourceKind=unknown","sourceKind=leumi&sourceKind=leumi","sourceKind=","sourceKind=synthetic"]){assert.equal((await fetch(base+"/api/dashboard?"+query)).status,400);}
+  assert.equal((await fetch(base+"/browser/synthetic-client.mjs")).status,404);
+  console.log("PASS single production receiver, restart, replay and external fixture");
 }finally{
   collector?.stop();sender?.stop();
   socket?.terminate();
