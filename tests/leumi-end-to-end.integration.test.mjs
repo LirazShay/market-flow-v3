@@ -9,7 +9,7 @@ import {openDuckStore} from "../server/duck-store.mjs";
 import {startLeumiClient} from "../browser/leumi-client.mjs";
 import {createLeumiSource} from "../browser/leumi-source.mjs";
 import {createCollector} from "../browser/collector.mjs";
-const origin="https://market.example.invalid",localToken="a".repeat(64),base="http://127.0.0.1:8765";
+const origin="https://market.example.invalid",base="http://127.0.0.1:8765";
 const dir=await mkdtemp(join(tmpdir(),"marketflow-leumi-e2e-"));
 let app,store,client,socket,listening=false;
 async function until(predicate,label,ms=6000){const end=Date.now()+ms;while(Date.now()<end){if(await predicate())return;await sleep(25);}throw Error("Timeout: "+label);}
@@ -20,12 +20,12 @@ async function deny(originValue,protocols){
 }
 try{
  store=await openDuckStore(join(dir,"test.duckdb"),{allowedSources:["leumi"]});
- app=createLocalServer({persist:store.persist,dashboard:store.dashboard,ingressConfig:{sourceKind:"leumi",marketOrigin:origin,localToken},onEvent:()=>{}});
+ app=createLocalServer({persist:store.persist,dashboard:store.dashboard,ingressConfig:{sourceKind:"leumi",marketOrigin:origin},onEvent:()=>{}});
  await app.listen();listening=true;
  assert.equal((await json("/health")).sourceKind,"leumi");
- await deny("https://other.example.invalid",["marketflow-v1","mf-"+localToken]);
- await deny(origin,["marketflow-v1","mf-"+"b".repeat(64)]);
- console.log("PASS configured origin and local-key handshake rejection");
+ await deny("https://other.example.invalid",["marketflow-v1"]);
+ await deny(origin,["wrong-protocol"]);
+ console.log("PASS configured origin and protocol rejection");
  let requests=0;
  const source=createLeumiSource({origin,fetchImpl:async(url,options)=>{
    assert.equal(options.credentials,"omit");assert.ok(url.startsWith(origin+"/"));requests++;
@@ -34,7 +34,7 @@ try{
  }});
  let confirmed=false;
  // A single real acquisition, independent of storage speed; no periodic load.
- client=startLeumiClient({origin,localToken,source,collectorFactory:opts=>createCollector({...opts,schedule:()=>1,cancel:()=>{}}),socketFactory:(url,protocols)=>{socket=new WebSocket(url,protocols,{origin});return socket;},onEvent:e=>{if(e.type==="persisted"){confirmed=true;client.stop();}}});
+ client=startLeumiClient({origin,source,collectorFactory:opts=>createCollector({...opts,schedule:()=>1,cancel:()=>{}}),socketFactory:(url,protocols)=>{socket=new WebSocket(url,protocols,{origin});return socket;},onEvent:e=>{if(e.type==="persisted"){confirmed=true;client.stop();}}});
  await until(()=>confirmed,"durable fixture acknowledgement");
  assert.equal(requests,2);assert.equal(client.state().confirmedBatches,1);assert.equal(client.state().pendingBatches,0);
  const view=await json("/api/dashboard?sourceKind=leumi");

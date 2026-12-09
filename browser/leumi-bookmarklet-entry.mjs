@@ -11,9 +11,6 @@ function runLeumiBookmarklet(page,{startClient=startLeumiClient}={}){
   }
   const origin=page.location.origin;
   if(!origin.startsWith("https://")){page.alert("Use only an approved HTTPS market-data page.");return null;}
-  const localToken=page.prompt("Enter the 64-hex LOCAL MarketFlow ingestion key. Never enter a bank password or any bank credential.");
-  if(localToken===null)return null;
-  if(!/^[a-f0-9]{64}$/.test(localToken)){page.alert("Invalid local ingestion key.");return null;}
   let client,warning=false;
   function beforeLeave(event){if(client?.state().pendingBatches>0){event.preventDefault();event.returnValue="";}}
   function syncWarning(){
@@ -24,7 +21,7 @@ function runLeumiBookmarklet(page,{startClient=startLeumiClient}={}){
     else page.removeEventListener("beforeunload",beforeLeave);
   }
   try{
-    client=startClient({origin,localToken,onEvent:event=>{if(event.type!=="skipped")page.console.info("[MarketFlow]",event);syncWarning();}});
+    client=startClient({origin,onEvent:event=>{if(event.type!=="skipped")page.console.info("[MarketFlow]",event);syncWarning();}});
     page[key]=client;syncWarning();
     page.alert("MarketFlow started. Collection waits for local server connection. Click the bookmark again to stop. Check console for status.");
     return client;

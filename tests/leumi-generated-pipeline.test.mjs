@@ -7,8 +7,8 @@ import {createIngressGate} from "../server/ingress-gate.mjs";
 async function reviewGeneratedPipeline(bundle){
  const checks=[];const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
  const clone=x=>JSON.parse(JSON.stringify(x));
- const origin="https://market.example.invalid",localToken="a".repeat(64);
- const config=createIngressConfig({sourceKind:"leumi",marketOrigin:origin,localToken});
+ const origin="https://market.example.invalid";
+ const config=createIngressConfig({sourceKind:"leumi",marketOrigin:origin});
  let clock=Date.parse("2026-01-01T12:00:00.000Z"),serial=0,rows=[],tx=null,releaseCommit,holdCommit=new Promise(resolve=>releaseCommit=resolve),commits=0;
  class FakeDate extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return clock;}}
  const db={async begin(){tx=clone(rows);},async lookup(id,kind){return clone(tx.filter(r=>r.batch_id===id&&r.source_kind===kind));},async insert(input){tx.push(...clone(input).map(r=>({...r,stored_at:new FakeDate().toISOString()})));},async commit(){if(holdCommit)await holdCommit;rows=tx;tx=null;commits++;},async rollback(){tx=null;},async count(kind){return String(rows.filter(r=>r.source_kind===kind).length);},async dashboard(page){return {...page,rows:clone(rows.filter(r=>r.source_kind===page.sourceKind).slice(page.offset,page.offset+page.limit))};},async close(){}};
@@ -16,7 +16,7 @@ async function reviewGeneratedPipeline(bundle){
  const gate=createIngressGate(),sockets=[],requests=[],work=[],events=[],wires=[],timers=new Map(),listeners=new Map();
  let lose=true,releaseNext;
  const nextResponse=new Promise(resolve=>releaseNext=resolve);
- const page={location:{origin},prompt:()=>localToken,alert(){},console:{info:(label,e)=>events.push(e)},addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:(k,fn)=>{if(listeners.get(k)===fn)listeners.delete(k);}};
+ const page={location:{origin},prompt:()=>{throw Error("unexpected prompt");},alert(){},console:{info:(label,e)=>events.push(e)},addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:(k,fn)=>{if(listeners.get(k)===fn)listeners.delete(k);}};
  const timer=(fn,ms,repeat=false)=>{const id=++serial;timers.set(id,{fn,ms,repeat});return id;};
  const clear=id=>timers.delete(id);
  function fire(ms,repeat=false){const entry=[...timers].find(([,v])=>v.ms===ms&&v.repeat===repeat);if(!entry)throw Error("Missing fixture timer "+ms);if(!repeat)timers.delete(entry[0]);clock+=ms;entry[1].fn();}
@@ -49,7 +49,7 @@ async function reviewGeneratedPipeline(bundle){
  check(requests.length===1,"connection starts universe discovery");
  fire(1000);await flush();
  check(requests.length===2&&work.length===1&&app.state().pendingBatches===1&&app.state().confirmedBatches===0&&rows.length===0,"adapter output queued before commit");
- check(requests.every(r=>r.opts.credentials==="omit"&&r.opts.method==="GET"&&r.url.startsWith(origin+"/")&&!r.url.includes(localToken)),"requests exclude local key and bank credentials");
+ check(requests.every(r=>r.opts.credentials==="omit"&&r.opts.method==="GET"&&r.url.startsWith(origin+"/")),"requests exclude bank credentials");
  check(listeners.has("beforeunload"),"pending queue registers close warning");
  releaseCommit();holdCommit=null;await work[0];await flush();
  check(rows.length===1&&app.state().pendingBatches===1&&app.state().confirmedBatches===0,"lost acknowledgement retains original wire");
