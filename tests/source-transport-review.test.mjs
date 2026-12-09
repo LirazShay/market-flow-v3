@@ -30,7 +30,7 @@ async function reviewSourceTransport({createWebSocketSender,handleBatch,buildBat
   ack(h.sockets[1],"a",{unexpected:"bad"});check(h.s.state().pendingBatches===2&&!h.s.state().connected,"unexpected acknowledgement field retains queue");
   h.fire(1000);h.sockets[2].emit("open");h.fire(5000);check(h.s.state().pendingBatches===2,"lost acknowledgement retains queue");
   h.fire(1000);h.sockets[3].emit("open");ack(h.sockets[3],"a");check(h.s.state().confirmedBatches===1&&h.s.state().headBatchId==="b","matching receipt advances FIFO");
-  ack(h.sockets[3],"b",{type:"rejected",code:"BATCH_CONFLICT"});check(!h.s.state().running&&h.s.state().pendingBatches===1,"rejection pauses without dropping queue");
+  h.sockets[3].emit("message",{data:JSON.stringify({version:2,type:"rejected",batchId:"b",code:"BATCH_CONFLICT"})});check(!h.s.state().running&&h.s.state().pendingBatches===1,"rejection pauses without dropping queue");
   const valid=batch();let saved;
   const res=await handleBatch(wire(valid),{onValidated:b=>{b.other="bad";b.records=[];b.receivedCount=0;},persist:async b=>{saved=b;return {committed:true,persistedCount:b.receivedCount};}});
   check(saved?.version===2&&saved.records.length===1&&res.reply?.persistedCount===1,"telemetry cannot mutate validated persistence payload");
