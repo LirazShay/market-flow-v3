@@ -2,7 +2,7 @@
 
 Date: 2026-12-08. Base main: 7ebe8c3a198d79cf75a677812ac41ed7209aa6e3.
 Development branch: feature/task-02-market-source.
-Checkpoint: T02-S18_FINAL_LOGIC_REGRESSION_VERIFIED_NATIVE_PENDING. User-directed priority: L01 actual authorized bookmarklet entry and local transport; defer S19/S20 until this gap is addressed or explicitly declared blocked.
+Checkpoint: L01_MARKET_SOURCE_ADAPTER_VERIFIED_TRANSPORT_PENDING. Next: L02 bookmarklet and permitted local ingress.
 
 ## Fixed outcome
 Retain the existing synthetic source and add an authorized, read-only market-data source for Leumi, with a bookmarklet as the intended browser entry point where supported and authorized. Target one acquisition per second, transfer via WebSocket to a loopback-only server on the same computer, preserve measurements in DuckDB, and choose the source in the existing local dashboard. No trading, account information, credentials, security bypass, ranking, new research engine or MCP. Use the existing documentation; no separate repeated source feasibility research stage. Actual permissions, browser compatibility and achievable cadence remain acceptance conditions, not assumed facts. The final deliverable is the working system, not this plan.
@@ -250,3 +250,8 @@ Focused remaining work:
 - L03: verify the complete authorized data path, durable ACK and source-isolated readback; measure actual collection cadence separately from upstream freshness. Native/live evidence may require the user's local environment. Finish installation/SQL documentation and release decision only after resolving the source entry gap or reporting the partial outcome accurately.
 
 No application code changes or new tests in this priority update; no merge. Do not mark live integration complete based on 409 isolated assertions.
+
+
+## L01 — read-only market source adapter (2026-12-09)
+User explicitly reports that Leumi approved automated market-data use. This is the user's statement, not independently verified provider documentation. Implemented browser/leumi-source.mjs using existing documented market data shapes. Explicit HTTPS origin, GET only, credentials omitted, no account/session data, no redirect, no bypass or retries after refusal. Discovers dynamic universe, caches it for 60 seconds, uses documented bounded groups of 187 and at least 1000 ms spacing between request starts. These conservative defaults preserve prior evidence; target collector interval remains distinct from full snapshot cadence. Only market contract fields included, unexpected detail fields fail closed, null/zero/missing preserved, per-response acquisition time, partial coverage explicit. AsOfDate not added because current source contract does not support it. Any non-cancellation source failure latches until explicit reinitialization. A credential-free approved endpoint must actually be available; if provider requires a private banking session, this adapter does not use it. No live calls or independent authorization verification.
+14 isolated assertions executed using injected fetch and fixture responses; actual browser/network and native integration pending. No production ingress change, no bookmarklet yet, no merge. Next L02: permitted bookmarklet/local ingress and end-to-end verification without using a private banking session or bypassing browser/provider restrictions.
