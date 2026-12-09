@@ -1,16 +1,15 @@
-import {exact,validateBatch,marketFields,requireSourceKind} from "./contract.mjs";
+import {exact,validateBatch} from "./contract.mjs";
 
 function utf8Bytes(text){
   let size=0;for(const ch of text){const cp=ch.codePointAt(0);size+=cp<=0x7f?1:cp<=0x7ff?2:cp<=0xffff?3:4;}return size;
 }
 
 function createWebSocketSender({
-  sourceKind="leumi",socketFactory,onEvent=()=>{},
+  socketFactory,onEvent=()=>{},
   schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),
   retryMs=1000,timeoutMs=5000,maxBatches=30,maxBytes=32*1024*1024,maxMessageBytes=4*1024*1024,
   validate=validateBatch
 }={}){
-  requireSourceKind(sourceKind);
   if(typeof socketFactory!=="function"||typeof validate!=="function")throw TypeError("Explicit transport required");
   const url="ws://127.0.0.1:8765/ingest";
   for(const n of [retryMs,timeoutMs,maxBatches,maxBytes,maxMessageBytes])if(!Number.isSafeInteger(n)||n<1)throw TypeError("Invalid transport limit");
@@ -18,7 +17,7 @@ function createWebSocketSender({
   let running=false,socket=null,connected=false,awaiting=false,deadline=null,retry=null,pendingBytes=0,confirmedBatches=0,rejectedBatches=0,droppedBatches=0;
   const queue=[];
   function emit(e){try{onEvent(e);}catch{}}
-  function state(){return {sourceKind,running,connected,awaiting,pendingBatches:queue.length,pendingBytes,confirmedBatches,rejectedBatches,droppedBatches,headBatchId:queue[0]?.id??null};}
+  function state(){return {running,connected,awaiting,pendingBatches:queue.length,pendingBytes,confirmedBatches,rejectedBatches,droppedBatches,headBatchId:queue[0]?.id??null};}
   function clearDeadline(){if(deadline){cancel(deadline.id);deadline=null;}}
   function clearRetry(){if(retry){cancel(retry.id);retry=null;}}
   function detach(){clearDeadline();const old=socket;socket=null;connected=false;awaiting=false;if(old){try{old.close();}catch{}}}
@@ -42,7 +41,9 @@ function createWebSocketSender({
     let reply;
     try{if(typeof e.data!=="string"||utf8Bytes(e.data)>4096)throw Error("Invalid reply");reply=JSON.parse(e.data);}catch{later("invalid acknowledgement");return;}
     const head=queue[0];
-    if(!awaiting||!head||!reply||reply.version!==1||reply.batchId!==head.id||reply.sourceKind!==sourceKind){later("unexpected acknowledgement");return;}
+    if(!awaiting||!head||!reply||reply.version!==2||reply.batchId!==head.id){later("unexpected acknowledgement");return;}
+    const replyKeys=reply.type==="rejected"?["version","type","batchId","code"]:["version","type","batchId","persistedCount"];
+    try{exact(reply,replyKeys);}catch{later("invalid acknowledgement fields");return;}
     if(reply.type==="rejected"){
       rejectedBatches++;stop();
       emit({type:"rejected",batchId:head.id,code:typeof reply.code==="string"&&/^[A-Z_]{1,64}$/.test(reply.code)?reply.code:"REJECTED",reason:"server rejected batch; retained for inspection",...state()});return;
@@ -67,17 +68,17 @@ function createWebSocketSender({
     if(!running)throw Error("Transport is stopped");
     let wire,bytes,id,count;
     try{
-      exact(batch,["version","sourceKind","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
+      exact(batch,["version","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
       const envelope={type:"batch",...batch};
       // An injected validator may add restrictions, never remove the source contract.
-      validateBatch(envelope,marketFields,sourceKind);
+      validateBatch(envelope);
       if(envelope.receivedCount===0)throw Error("Empty measurement batch");
       wire=JSON.stringify(envelope);bytes=utf8Bytes(wire);
       // Optional validation sees a detached copy, never the payload that will be queued.
       const snapshot=JSON.parse(wire);
-      validateBatch(snapshot,marketFields,sourceKind);
+      validateBatch(snapshot);
       id=snapshot.batchId;count=snapshot.receivedCount;
-      if(validate!==validateBatch)validate(snapshot,marketFields,sourceKind);
+      if(validate!==validateBatch)validate(snapshot);
       if(!running)throw Error("Transport stopped during validation");
     }catch(error){droppedBatches++;emit({type:"invalid-batch",reason:"Invalid market batch",...state()});throw error;}
     const prior=queue.find(item=>item.id===id);

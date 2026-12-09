@@ -1,29 +1,27 @@
-import {marketFields,requireBatchId,requireSourceKind,requireSourceSecurityId,measurementIdentity,requireUtc,exact,denseArray,validateRecord} from "./contract.mjs";
+import {requireBatchId,requireSecurityId,measurementIdentity,requireUtc,exact,denseArray,validateRecord} from "./contract.mjs";
 
-function buildBatch(snapshot,batchId,collectedAt,sourceKind="leumi"){
-  requireSourceKind(sourceKind);
+function buildBatch(snapshot,batchId,collectedAt){
   exact(snapshot,["expectedIds","records"]);requireBatchId(batchId);requireUtc(collectedAt);
-  const expectedIds=denseArray(snapshot.expectedIds).map(id=>requireSourceSecurityId(id,sourceKind));
+  const expectedIds=denseArray(snapshot.expectedIds).map(id=>requireSecurityId(id));
   if(!expectedIds.length)throw TypeError("Empty expected universe");
   const expected=new Set(expectedIds);if(expected.size!==expectedIds.length)throw TypeError("Duplicate expected ID");
   const seen=new Set();
   const records=denseArray(snapshot.records).map(r=>{
-    const id=validateRecord(r,collectedAt,marketFields,null,sourceKind);
+    const id=validateRecord(r,collectedAt);
     if(!expected.has(id)||seen.has(id))throw TypeError("Unexpected or duplicate record");
     seen.add(id);
-    return {measurementId:measurementIdentity(batchId,id,sourceKind),...JSON.parse(JSON.stringify(r))};
+    return {measurementId:measurementIdentity(batchId,id),...JSON.parse(JSON.stringify(r))};
   });
   const missingIds=expectedIds.filter(id=>!seen.has(id));
-  return {version:1,sourceKind,batchId,collectedAt,expectedCount:expectedIds.length,receivedCount:records.length,missingIds,complete:missingIds.length===0,records};
+  return {version:2,batchId,collectedAt,expectedCount:expectedIds.length,receivedCount:records.length,missingIds,complete:missingIds.length===0,records};
 }
 
 function createCollector({
-  source,send,sourceKind="leumi",now=()=>new Date().toISOString(),newId=()=>crypto.randomUUID(),
+  source,send,now=()=>new Date().toISOString(),newId=()=>crypto.randomUUID(),
   onEvent=()=>{},intervalMs=1000,schedule=(fn,ms)=>setInterval(fn,ms),cancel=id=>clearInterval(id),
   acquisitionTimeoutMs=10000,scheduleDeadline=(fn,ms)=>setTimeout(fn,ms),cancelDeadline=id=>clearTimeout(id),
   makeAbort=()=>typeof AbortController==="function"?new AbortController():null
 }){
-  requireSourceKind(sourceKind);
   if(typeof source!=="function"||typeof send!=="function"||!Number.isSafeInteger(intervalMs)||intervalMs<1000||intervalMs>2147483647||
     !Number.isSafeInteger(acquisitionTimeoutMs)||acquisitionTimeoutMs<1||acquisitionTimeoutMs>2147483647)
     throw TypeError("Invalid collector configuration");
@@ -56,7 +54,7 @@ function createCollector({
       const snapshot=await source({signal:cycle.controller?.signal});
       clearDeadline(cycle);
       if(cycle.cancelled||cycle.expired)return cancelled(cycle,batchId);
-      const batch=buildBatch(snapshot,batchId,now(),sourceKind);
+      const batch=buildBatch(snapshot,batchId,now());
       cycle.phase="handoff";
       await send(batch);
       emit({type:"handed-off",batchId,receivedCount:batch.receivedCount,missingIds:batch.missingIds});
@@ -82,16 +80,15 @@ function createCollector({
 }
 // Shared browser lifecycle. A caller must supply its own source and transport factory.
 // No external provider lookup, network access or authorization is performed here.
-function createSourceClient({sourceKind="leumi",collectorFactory=createCollector,senderFactory,source,onEvent=()=>{}}){
-  requireSourceKind(sourceKind);
+function createSourceClient({collectorFactory=createCollector,senderFactory,source,onEvent=()=>{}}){
   if(typeof source!=="function"||typeof collectorFactory!=="function"||typeof senderFactory!=="function")throw TypeError("Invalid source client configuration");
   let collector, rejected=false;
-  const emit=e=>{try{onEvent({...e,sourceKind});}catch{}};
-  const sender=senderFactory({sourceKind,onEvent:e=>{
+  const emit=e=>{try{onEvent({...e});}catch{}};
+  const sender=senderFactory({onEvent:e=>{
     if(e.type==="rejected"){rejected=true;collector?.stop();}
     emit(e);
   }});
-  collector=collectorFactory({sourceKind,source,send:batch=>sender.enqueue(batch),onEvent:emit});
+  collector=collectorFactory({source,send:batch=>sender.enqueue(batch),onEvent:emit});
   function resume(){
     rejected=false;
     try{sender.start();if(!rejected)collector.start();}

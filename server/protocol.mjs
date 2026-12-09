@@ -1,16 +1,14 @@
 // Single market message format; receipt follows durable persistence.
-import {marketFields,validateBatch,requireSourceKind} from "../browser/contract.mjs";
+import {validateBatch} from "../browser/contract.mjs";
 import {utf8Bytes} from "../browser/websocket-sender.mjs";
-export {marketFields};
 
-async function handleBatch(wire,{marketFields,sourceKind="leumi",persist=null,maxBytes=4*1024*1024,receivedAt=new Date().toISOString(),onValidated=()=>{}}){
-  try{requireSourceKind(sourceKind);}catch{return {close:1008,reason:"Unsupported source context"};}
-  const receipt=fields=>({version:1,sourceKind,...fields});
+async function handleBatch(wire,{persist=null,maxBytes=4*1024*1024,receivedAt=new Date().toISOString(),onValidated=()=>{}}){
+  const receipt=fields=>({version:2,...fields});
   if(typeof wire!=="string"||utf8Bytes(wire)>maxBytes)return {close:1009,reason:"Invalid message size or type"};
   let batch;
   try{batch=JSON.parse(wire);}catch{return {close:1007,reason:"Invalid JSON"};}
   const batchId=typeof batch?.batchId==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(batch.batchId)?batch.batchId:null;
-  try{validateBatch(batch,marketFields,sourceKind);}catch{return batchId?{reply:receipt({type:"rejected",batchId,code:"INVALID_BATCH"})}:{close:1008,reason:"Invalid batch"};}
+  try{validateBatch(batch);}catch{return batchId?{reply:receipt({type:"rejected",batchId,code:"INVALID_BATCH"})}:{close:1008,reason:"Invalid batch"};}
   const expectedCount=batch.receivedCount;
   // Telemetry is an observer, not an input to persistence.
   try{onValidated(JSON.parse(wire),receivedAt);}catch{}

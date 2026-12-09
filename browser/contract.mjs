@@ -63,16 +63,13 @@ export const marketFields = Object.freeze([
 
 function requireBatchId(v){if(typeof v!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(v))throw TypeError("Invalid batch identifier");return v;}
 
-// The existing wire-format tag is retained for compatibility; it is not sender identity.
-function requireSourceKind(v){if(v!=="leumi")throw TypeError("Unsupported market format");return v;}
 function requireSecurityId(v){
   if(typeof v!=="string"||!/^[1-9][0-9]{0,31}$/.test(v))throw TypeError("Invalid market security ID");
   return v;
 }
-function requireSourceSecurityId(v,sourceKind="leumi"){requireSourceKind(sourceKind);return requireSecurityId(v);}
-function measurementIdentity(batchId,securityId,sourceKind="leumi"){
-  requireBatchId(batchId);requireSourceSecurityId(securityId,sourceKind);
-  return JSON.stringify([sourceKind,batchId,securityId]);
+function measurementIdentity(batchId,securityId){
+  requireBatchId(batchId);requireSecurityId(securityId);
+  return JSON.stringify([batchId,securityId]);
 }
 
 function requireUtc(v){if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString()!==v)throw TypeError("Invalid UTC timestamp");return v;}
@@ -88,7 +85,7 @@ function exact(v,required,optional=[]){
 
 function denseArray(v,max=10000){if(!Array.isArray(v)||Object.getPrototypeOf(v)!==Array.prototype||v.length>max||Reflect.ownKeys(v).length!==v.length+1)throw TypeError("Invalid array");for(let i=0;i<v.length;i++){const d=Object.getOwnPropertyDescriptor(v,String(i));if(!d?.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Invalid array entry");}return v;}
 
-function validateMarket(market,sourceTimes,securityId,fields,sourceKind){
+function validateMarket(market,sourceTimes,securityId){
   requirePlain(market,"market");requirePlain(sourceTimes,"sourceTimes");
   const allowed=new Set(marketFields), times=new Set(["LastKnownRateDate","trade_time","LastDealTimeOnly"]);
   function entries(v){return Reflect.ownKeys(v).map(k=>{const d=Object.getOwnPropertyDescriptor(v,k);if(typeof k!=="string"||!d.enumerable||!Object.hasOwn(d,"value"))throw TypeError("Non-data property");return [k,d.value];});}
@@ -110,33 +107,33 @@ function validateMarket(market,sourceTimes,securityId,fields,sourceKind){
   }
 }
 
-function validateRecord(record,collectedAt,fields,batchId=null,sourceKind="leumi"){
-  requireSourceKind(sourceKind);requireUtc(collectedAt);
+function validateRecord(record,collectedAt,batchId=null){
+  requireUtc(collectedAt);
   const required=["securityId","measuredAt","market","sourceTimes"];
   if(batchId!==null)required.push("measurementId");
   exact(record,required,["securityName"]);
-  const id=requireSourceSecurityId(record.securityId,sourceKind);
+  const id=requireSecurityId(record.securityId);
   requireUtc(record.measuredAt);
   if(record.measuredAt>collectedAt)throw TypeError("Measurement after collection");
-  if(batchId!==null&&record.measurementId!==measurementIdentity(batchId,id,sourceKind))throw TypeError("Invalid measurement identity");
+  if(batchId!==null&&record.measurementId!==measurementIdentity(batchId,id))throw TypeError("Invalid measurement identity");
   if(Object.hasOwn(record,"securityName")&&record.securityName!==null){
     const name=record.securityName;
     if(typeof name!=="string"||name.length>256||/[\u0000-\u001f\u007f-\u009f]/.test(name))throw TypeError("Invalid market name");
   }
-  validateMarket(record.market,record.sourceTimes,id,fields,sourceKind);
+  validateMarket(record.market,record.sourceTimes,id);
   return id;
 }
 
-function validateBatch(batch,fields=marketFields,sourceKind="leumi"){
-  requireSourceKind(sourceKind);
-  exact(batch,["type","version","sourceKind","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
-  if(batch.type!=="batch"||batch.version!==1||batch.sourceKind!==sourceKind)throw TypeError("Source or protocol mismatch");
+function validateBatch(batch){
+  
+  exact(batch,["type","version","batchId","collectedAt","expectedCount","receivedCount","missingIds","complete","records"]);
+  if(batch.type!=="batch"||batch.version!==2)throw TypeError("Protocol mismatch");
   requireBatchId(batch.batchId);requireUtc(batch.collectedAt);
   const records=denseArray(batch.records),missing=denseArray(batch.missingIds);
   if(!Number.isSafeInteger(batch.expectedCount)||batch.expectedCount<1||batch.expectedCount>10000||batch.receivedCount!==records.length||batch.expectedCount!==records.length+missing.length||batch.complete!==(missing.length===0))throw TypeError("Invalid batch coverage");
   const seen=new Set();
-  for(const id of missing){requireSourceSecurityId(id,sourceKind);if(seen.has(id))throw TypeError("Duplicate ID");seen.add(id);}
-  for(const r of records){const id=validateRecord(r,batch.collectedAt,fields,batch.batchId,sourceKind);if(seen.has(id))throw TypeError("Duplicate ID");seen.add(id);}
+  for(const id of missing){requireSecurityId(id);if(seen.has(id))throw TypeError("Duplicate ID");seen.add(id);}
+  for(const r of records){const id=validateRecord(r,batch.collectedAt,batch.batchId);if(seen.has(id))throw TypeError("Duplicate ID");seen.add(id);}
   return batch;
 }
-export {requireBatchId,requireSecurityId,requireSourceKind,requireSourceSecurityId,measurementIdentity,requireUtc,exact,denseArray,validateRecord,validateBatch};
+export {requireBatchId,requireSecurityId,measurementIdentity,requireUtc,exact,denseArray,validateRecord,validateBatch};

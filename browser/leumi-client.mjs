@@ -10,13 +10,13 @@ function startLeumiClient({origin,source=createLeumiSource({origin}),collectorFa
     const state=sender.state();
     if(enabled&&!failed&&state.running&&state.connected&&state.pendingBatches===0)collector.start();
   }
-  const sender=senderFactory({sourceKind:"leumi",socketFactory:url=>socketFactory(url,["marketflow-v1"]),onEvent:event=>{
+  const sender=senderFactory({socketFactory:url=>socketFactory(url,["marketflow-v2"]),onEvent:event=>{
     if(["disconnected","stopped","rejected"].includes(event.type))stopAcquisition();
     if(["rejected","overflow","invalid-batch"].includes(event.type)){failed=true;stopAcquisition();}
     if(["connected","persisted"].includes(event.type))maybeStart();
     emit(event);
   }});
-  collector=collectorFactory({sourceKind:"leumi",source,send:batch=>sender.enqueue(batch),intervalMs:1000,acquisitionTimeoutMs:30000,onEvent:event=>{
+  collector=collectorFactory({source,send:batch=>sender.enqueue(batch),intervalMs:1000,acquisitionTimeoutMs:30000,onEvent:event=>{
     if(event.type==="error"){failed=true;stopAcquisition();}
     emit(event);
   }});

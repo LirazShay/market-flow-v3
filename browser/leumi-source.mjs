@@ -1,4 +1,4 @@
-import {marketFields,denseArray,requireSourceSecurityId,requireUtc,validateRecord} from "./contract.mjs";
+import {marketFields,denseArray,requireSecurityId,requireUtc,validateRecord} from "./contract.mjs";
 
 // Read-only market-data adapter. Use only a provider-approved HTTPS market-data
 // origin that permits credential-free requests. Never use a banking session.
@@ -25,7 +25,7 @@ function parseUniverse(body){
   const entries=new Map();
   for(const record of records){
     if(!Number.isSafeInteger(record?.PaperId)||record.PaperId<1)throw Error("Invalid universe ID");
-    const id=requireSourceSecurityId(String(record.PaperId),"leumi");
+    const id=requireSecurityId(String(record.PaperId));
     if(entries.has(id))throw Error("Duplicate universe ID");
     const name=record.PaperName;
     if(name!==undefined&&name!==null&&(typeof name!=="string"||name.length>256||/[\u0000-\u001f\u007f-\u009f]/.test(name)))throw Error("Invalid universe name");
@@ -39,7 +39,7 @@ function parseDetails(body,expected,measuredAt,names){
   const seen=new Set(),out=[];
   for(const raw of records){
     if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid market record");
-    const id=requireSourceSecurityId(raw.Key,"leumi");
+    const id=requireSecurityId(raw.Key);
     if(!expected.has(id)||seen.has(id))throw Error("Unexpected or duplicate detail ID");
     seen.add(id);
     const market={},sourceTimes={};
@@ -50,7 +50,7 @@ function parseDetails(body,expected,measuredAt,names){
     }
     const record={securityId:id,measuredAt,market,sourceTimes};
     if(names.get(id)!==undefined)record.securityName=names.get(id);
-    validateRecord(record,measuredAt,marketFields,null,"leumi");
+    validateRecord(record,measuredAt);
     out.push(record);
   }
   return out;

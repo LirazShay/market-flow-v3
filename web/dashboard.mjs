@@ -1,9 +1,8 @@
-import {displayValue,marketColumns,requireSourceView} from "./display.mjs";
+import {displayValue,marketColumns,requireDashboardView} from "./display.mjs";
 import {createRefreshController} from "./refresh-controller.mjs";
 function mountDashboard({document,fetch,schedule=setInterval,timeoutSignal=()=>AbortSignal.timeout(4000)}){
 const $=id=>document.getElementById(id);
 const put=(id,value)=>{$(id).textContent=value??"—";};
-const selectedSource="leumi";
 let offset=0,readFailed=false,serverFailure=null,tableKey=null,tableFailed=false,viewRevision=0;
 function errors(){
   const all=[readFailed?"קריאה ממסד הנתונים נכשלה; הערכים המוצגים עשויים להיות ישנים.":null,serverFailure].filter(Boolean);
@@ -25,14 +24,14 @@ function renderMetrics(data,meta){
 }
 function renderRows(data){
   offset=data.offset;
-  const key=JSON.stringify([selectedSource,data.offset,data.limit,data.rows]);
+  const key=JSON.stringify([data.offset,data.limit,data.rows]);
   if(key!==tableKey){
   const revision=++viewRevision;
   const cols=marketColumns(data.rows),head=document.createElement("tr");
   for(const key of ["נייר","שם","זמן מדידה","זמן קליטה","זמן שמירה","פרטים",...cols])head.append(cell("th",key));
   $("head").replaceChildren(head);
   const rows=data.rows.map(r=>{const tr=document.createElement("tr");for(const v of [r.securityId,r.securityNamePresent?(r.securityName??"null"):"חסר",r.measuredAt,r.receivedAt,r.storedAt])tr.append(cell("td",v));
-    const td=document.createElement("td"),button=document.createElement("button");button.textContent="פרטים";button.onclick=()=>{if(revision!==viewRevision||r.sourceKind!==selectedSource)return;$("detail").hidden=false;$("detail").open=true;put("raw",JSON.stringify(r,null,2));};td.append(button);tr.append(td);
+    const td=document.createElement("td"),button=document.createElement("button");button.textContent="פרטים";button.onclick=()=>{if(revision!==viewRevision)return;$("detail").hidden=false;$("detail").open=true;put("raw",JSON.stringify(r,null,2));};td.append(button);tr.append(td);
     for(const key of cols){const td=cell("td",displayValue(r.market,key));td.title=td.textContent;tr.append(td);}return tr;});
   $("body").replaceChildren(...rows);tableKey=key;
   }
@@ -44,7 +43,7 @@ const controller=createRefreshController({
   request:async({limit,offset})=>{
     const response=await fetch("/api/dashboard?limit="+limit+"&offset="+offset,{cache:"no-store",signal:timeoutSignal()});
     if(!response.ok)throw Error("HTTP "+response.status);
-    return requireSourceView(await response.json(),selectedSource,{limit,offset});
+    return requireDashboardView(await response.json(),{limit,offset});
   },
   onData:(data,meta)=>{renderMetrics(data,meta);if(meta.table)renderRows(data);readFailed=false;errors();},
   onError:(error,meta)=>{readFailed=true;put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");put("source-status","מצב מקור לא ידוע — הקריאה נכשלה");if(meta.table){tableFailed=true;put("table-status",tableKey===null?"טעינת העמוד נכשלה; אין נתונים מוצגים":"טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},

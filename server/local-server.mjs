@@ -1,7 +1,7 @@
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { WebSocketServer } from "ws";
-import { marketFields, handleBatch } from "./protocol.mjs";
+import { handleBatch } from "./protocol.mjs";
 import {allowConfiguredUpgrade} from "./ingress-config.mjs";
 import { parsePage } from "./dashboard-core.mjs";
 import {createIngressGate} from "./ingress-gate.mjs";
@@ -11,7 +11,6 @@ const HOST = "127.0.0.1", PORT = 8765, MAX_BYTES = 4 * 1024 * 1024;
 const staticFiles = new Set(["contract.mjs"]);
 
 export function createLocalServer({persist=null, dashboard=null, onEvent=event=>console.info("[MarketFlow]",event)}={}) {
-  const INGRESS_SOURCE="leumi";
   let lastError=null, readBusy=false, closing=false, closePromise;
   const gate=createIngressGate(), ingress=createIngressMetrics();
   const connected=()=>[...wss.clients].filter(ws=>ws.readyState===1).length;
@@ -27,7 +26,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
     if(req.method!=="GET"){res.writeHead(405).end();return;}
     if(req.url==="/health"){
       res.setHeader("Content-Type","application/json");
-      res.end(JSON.stringify({service:"market-flow-v3",sourceKind:INGRESS_SOURCE,storageConfigured:typeof persist==="function",connected:connected()}));
+      res.end(JSON.stringify({service:"market-flow-v3",storageConfigured:typeof persist==="function",connected:connected()}));
       return;
     }
 
@@ -42,7 +41,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       try{
         const result=await dashboard(page);
         res.setHeader("Content-Type","application/json; charset=utf-8");
-        res.end(JSON.stringify({...result,sourceKind:INGRESS_SOURCE,ingressSourceKind:INGRESS_SOURCE,connected:connected(),lastError,ingress:ingress.snapshot(),readAt:new Date().toISOString()}));
+        res.end(JSON.stringify({...result,connected:connected(),lastError,ingress:ingress.snapshot(),readAt:new Date().toISOString()}));
       }catch{res.writeHead(503).end("Database read failed");}
       finally{readBusy=false;}
       return;
@@ -66,7 +65,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       res.end(content);
     }catch{res.writeHead(500).end();}
   });
-  const wss=new WebSocketServer({noServer:true,maxPayload:MAX_BYTES,perMessageDeflate:false,handleProtocols:protocols=>protocols.has("marketflow-v1")?"marketflow-v1":false});
+  const wss=new WebSocketServer({noServer:true,maxPayload:MAX_BYTES,perMessageDeflate:false,handleProtocols:protocols=>protocols.has("marketflow-v2")?"marketflow-v2":false});
   server.on("upgrade",(req,socket,head)=>{
     if(closing||!allowConfiguredUpgrade({host:req.headers.host,origin:req.headers.origin,path:req.url,protocols:req.headers["sec-websocket-protocol"]})||req.socket.remoteAddress!==HOST||wss.clients.size>=1){
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");return;
@@ -84,7 +83,7 @@ export function createLocalServer({persist=null, dashboard=null, onEvent=event=>
       busy=true;
       const receivedAt=new Date().toISOString();
       try{
-        const result=await gate.run(()=>handleBatch(data.toString("utf8"),{marketFields,sourceKind:INGRESS_SOURCE,persist,maxBytes:MAX_BYTES,receivedAt,onValidated:ingress.observe}));
+        const result=await gate.run(()=>handleBatch(data.toString("utf8"),{persist,maxBytes:MAX_BYTES,receivedAt,onValidated:ingress.observe}));
         if(result.close){emit({type:"ingest-error",code:result.close,reason:result.reason});if(ws.readyState===1)ws.close(result.close,result.reason);}
         else {emit({type:result.reply.type,batchId:result.reply.batchId,code:result.reply.code});if(ws.readyState===1)ws.send(JSON.stringify(result.reply));}
       }catch{emit({type:"ingest-error",code:1011});if(ws.readyState===1)ws.close(1011,"Internal failure");}

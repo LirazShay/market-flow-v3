@@ -7,18 +7,16 @@ function displayValue(object,key){
 }
 
 function marketColumns(rows){return [...new Set(rows.flatMap(row=>Object.keys(row.market)))].sort();}
-function requireSourceView(data,sourceKind,page=null){
-  if(!data||data.sourceKind!==sourceKind||!Array.isArray(data.rows)||data.rows.some(r=>r?.sourceKind!==sourceKind))throw Error("Source response mismatch");
+function requireDashboardView(data,page=null){
+  if(!data||!Array.isArray(data.rows)||data.rows.some(r=>!r||typeof r!=="object"))throw Error("Invalid dashboard response");
   if(page){
     if(data.limit!==page.limit||data.offset!==page.offset||data.rows.length>page.limit||
       typeof data.total!=="string"||!/^(0|[1-9][0-9]*)$/.test(data.total)||
-      data.ingressSourceKind!=="leumi"||
       !Number.isSafeInteger(data.connected)||data.connected<0||
       ![data.receivedRate,data.storedRate].every(v=>typeof v==="number"&&Number.isFinite(v)&&v>=0)||
       !(data.measurementIntervalMs===null||typeof data.measurementIntervalMs==="number"&&Number.isFinite(data.measurementIntervalMs)&&data.measurementIntervalMs>=0)||
       data.rows.some(r=>!r.market||typeof r.market!=="object"||Array.isArray(r.market)))throw Error("Invalid dashboard response");
-    if(data.ingressSourceKind!==sourceKind&&(data.connected!==0||data.ingress!==null||data.lastError!==null))throw Error("Unrelated ingress status");
   }
   return data;
 }
-export {displayValue,marketColumns,requireSourceView};
+export {displayValue,marketColumns,requireDashboardView};

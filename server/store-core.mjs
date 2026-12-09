@@ -1,4 +1,3 @@
-import {requireSourceKind} from "../browser/contract.mjs";
 import {utf8Bytes} from "../browser/websocket-sender.mjs";
 
 function canonical(value){
@@ -53,13 +52,13 @@ function createStore({db,hash,validate,now=()=>new Date().toISOString(),maxPendi
   }
   function persist(batch,{receivedAt=now()}={}){
     try{
-      validate(batch);requireSourceKind(batch.sourceKind);
+      validate(batch);
       if(batch.receivedCount===0)throw Object.assign(Error("No measurements to store"),{code:"EMPTY_BATCH"});
       if(typeof receivedAt!=="string"||!Number.isFinite(Date.parse(receivedAt))||new Date(receivedAt).toISOString()!==receivedAt)throw Error("Invalid receipt timestamp");
       const snapshot=JSON.parse(JSON.stringify(batch)),fingerprint=hash(canonical(snapshot));
       const rows=snapshot.records.map(r=>({
         measurement_id:r.measurementId,batch_id:snapshot.batchId,batch_hash:fingerprint,
-        source_kind:"leumi",security_id:r.securityId,
+        security_id:r.securityId,
         security_name:r.securityName??null,security_name_present:Object.hasOwn(r,"securityName"),
         measured_at:r.measuredAt,collected_at:snapshot.collectedAt,received_at:receivedAt,
         expected_count:snapshot.expectedCount,received_count:snapshot.receivedCount,complete:snapshot.complete,
@@ -69,22 +68,21 @@ function createStore({db,hash,validate,now=()=>new Date().toISOString(),maxPendi
       return serialize(async()=>{
         try{await db.begin();}catch(error){broken=true;throw error;}
         try{
-          const existing=await db.lookup(snapshot.batchId,"leumi"),replay=existing.length!==0;
+          const existing=await db.lookup(snapshot.batchId),replay=existing.length!==0;
           if(replay){if(!matchesStoredRows(rows,existing,{replay:true}))throw conflict();}
-          else{await db.insert(rows);if(!matchesStoredRows(rows,await db.lookup(snapshot.batchId,"leumi")))throw Error("Inserted content verification failed");}
+          else{await db.insert(rows);if(!matchesStoredRows(rows,await db.lookup(snapshot.batchId)))throw Error("Inserted content verification failed");}
           await db.commit();return {committed:true,persistedCount:rows.length,replay};
         }catch(error){try{await db.rollback();}catch{broken=true;}throw error;}
       });
     }catch(error){return Promise.reject(error);}
   }
-  function count(){return serialize(()=>db.count("leumi"));}
+  function count(){return serialize(()=>db.count());}
   function dashboard(page){
     try{
-      if(page.sourceKind!==undefined)requireSourceKind(page.sourceKind);
-      const sourceKind="leumi";
+      if(Object.keys(page).some(k=>k!=="limit"&&k!=="offset"))throw Error("Invalid page parameters");
       const {limit,offset}=page;
       if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>Number.MAX_SAFE_INTEGER-100)throw Error("Invalid page");
-      return serialize(()=>db.dashboard({limit,offset,sourceKind}));
+      return serialize(()=>db.dashboard({limit,offset}));
     }catch(error){return Promise.reject(error);}
   }
   function close(){if(!closePromise){closing=true;closePromise=tail.then(()=>db.close());}return closePromise;}
