@@ -1,4 +1,8 @@
-# C04 — local ingestion and DuckDB persistence
+# Local ingestion and DuckDB persistence
+
+**Current Task 02 (2026-12-09):** [setup](../README.md), [market-only bookmarklet](../browser/LEUMI-BOOKMARKLET.md). Explicit source config defaults to synthetic, or leumi with approved HTTPS origin and separate random local ingestion key. One active ingress, fixed loopback host/port and exact origin; no bank credentials. Source-scoped validation, measurement identity, batch lookup, dashboard telemetry and reads. Composite source/batch index, same 17-column table, 16 MiB expanded bulk JSON limit (not heap bound). Oversized batches rejected before transaction. Dashboard selects source independently of ingress. Historical source rows may coexist. `npm run test:all` runs four native integration scripts after 24 logic suites, using temporary DBs, with port 8765 free. 461 isolated assertions passed; native execution delegated to user, provider access and cadence unverified.
+
+The sections below describe historical Task 01 checkpoints.
 
 Node.js 20+ (22+ supported LTS recommended for local QA), ws 8.23.1 and official @duckdb/node-api (pinned 2.0.1-r.1; API reference: https://duckdb.org/docs/stable/clients/node_neo/overview). Run npm install, npm test, npm run test:duckdb, npm start. Native package installation has not yet been executed in the GitHub-only workflow. No package lock generated yet. Default persistent path data/market.duckdb; MARKETFLOW_DB_PATH may override it. The server fails to start if DB initialization fails. /health reports whether storage is configured, not a verified persistence count.
 

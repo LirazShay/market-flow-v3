@@ -1,4 +1,8 @@
-# Task 01 — browser collector, checkpoint C02
+# Browser collector — current Task 02 and historical Task 01
+
+**Current (2026-12-09):** see [bookmarklet guide](LEUMI-BOOKMARKLET.md) and [root setup](../README.md). `leumi-source.mjs`, `leumi-client.mjs` and generated `leumi-bookmarklet.txt` add explicit credential-free authorized market-source support. No account/session access. `npm run build:leumi` regenerates the bookmarklet. The collector runs only after transport connects, retains unconfirmed batches in RAM, stops on refusal, and uses a 1000 ms scheduling target, not guaranteed full-source frequency. Additional source acknowledgements require sourceKind. Tests are isolated, native acceptance pending user run.
+
+The sections below describe historical Task 01 checkpoints; synthetic-only statements refer to that version.
 
 The collector is synthetic-only. No banking requests, credentials, account access, are included. A loopback WebSocket transport is implemented for synthetic batches. A future authorized source adapter must supply only approved market data; never pass arbitrary account responses, headers, tokens, or cookies.
 
