@@ -4,12 +4,12 @@ async function reviewStore({createStore,matchesStoredRows}){
   async function rejects(fn,code){try{await fn();return false;}catch(e){return !code||e?.code===code;}}
   const t="2026-01-01T10:00:01.000Z",r="2026-01-01T10:00:02.000Z",s="2026-01-01T10:00:03.000Z";
   const clone=x=>JSON.parse(JSON.stringify(x));
-  function batch(id){return {batchId:id,sourceKind:"synthetic",collectedAt:t,expectedCount:2,receivedCount:2,complete:true,missingIds:[],records:["1","2"].map(securityId=>({measurementId:JSON.stringify([id,securityId]),securityId,measuredAt:t,market:{zero:0,nil:null,empty:""},sourceTimes:{trade_time:"10:00"}}))};}
+  function batch(id){return {batchId:id,collectedAt:t,expectedCount:2,receivedCount:2,complete:true,missingIds:[],records:["1","2"].map(securityId=>({measurementId:JSON.stringify([id,securityId]),securityId,measuredAt:t,market:{zero:0,nil:null,empty:""},sourceTimes:{trade_time:"10:00"}}))};}
   function harness(){
     let rows=[],tx=null,fail="",calls=[],release;
     const db={
       async begin(){calls.push("begin");if(fail==="begin")throw Error("begin");tx=clone(rows);},
-      async lookup(id,sourceKind){return clone((tx??rows).filter(x=>x.batch_id===id&&x.source_kind===sourceKind));},
+      async lookup(id){return clone((tx??rows).filter(x=>x.batch_id===id));},
       async insert(input){calls.push("insert");tx.push(...clone(input).map(x=>({...x,stored_at:s})));if(fail==="wrong")tx.at(-1).market.zero=99;if(fail==="short")tx.pop();if(fail==="insert"||fail==="rollback")throw Error("insert");},
       async commit(){calls.push("commit");if(fail==="commit")throw Error("commit");rows=tx;tx=null;},
       async rollback(){calls.push("rollback");tx=null;if(fail==="rollback")throw Error("rollback");},

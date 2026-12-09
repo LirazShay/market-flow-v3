@@ -60,7 +60,7 @@ async function stopServer(){
   child=null;
 }
 async function connectRaw(){
-  const ws=new WebSocket("ws://127.0.0.1:8765/ingest",["marketflow-v1"],{origin:base});
+  const ws=new WebSocket("ws://127.0.0.1:8765/ingest",["marketflow-v2"],{origin:base});
   socket=ws;
   let failure=null;ws.on("error",e=>{failure=e;});
   await until(()=>{if(failure)throw failure;return ws.readyState===WebSocket.OPEN;},"raw websocket open");
@@ -96,8 +96,8 @@ try{
 
   const fixtureSource=({count})=>async()=>{const measuredAt=new Date().toISOString(),expectedIds=Array.from({length:count},(_,i)=>String(100001+i));return {expectedIds,records:expectedIds.map(securityId=>({securityId,measuredAt,market:{Key:securityId,LastKnownRate:100,DailyDealsQuantity:0,BuyLimit1:null,LastDealTimeOnly:"",BuyVolume1:0},sourceTimes:{LastDealTimeOnly:""}}))}};
   const source=fixtureSource({count:561});
-  sender=createWebSocketSender({sourceKind:"leumi",socketFactory:url=>new WebSocket(url,["marketflow-v1"],{origin:base}),onEvent:e=>events.push({...e,observedAt:Date.now()})});
-  collector=createCollector({sourceKind:"leumi",source,send:batch=>{
+  sender=createWebSocketSender({socketFactory:url=>new WebSocket(url,["marketflow-v2"],{origin:base}),onEvent:e=>events.push({...e,observedAt:Date.now()})});
+  collector=createCollector({source,send:batch=>{
     batches.push(batch);
     sender.enqueue(batch);
     if(batches.length===4)collector.stop();
@@ -133,7 +133,7 @@ try{
   assert.equal((await roundTrip(ws,invalid)).code,"INVALID_BATCH");
   const raw=await fixtureSource({count:3})();
   raw.records.pop();delete raw.records[0].market.BuyVolume1;raw.records[0].market.LastKnownRate=17;
-  const partial={type:"batch",...buildBatch(raw,"native-partial",new Date().toISOString(),"leumi")};
+  const partial={type:"batch",...buildBatch(raw,"native-partial",new Date().toISOString())};
   assert.equal((await roundTrip(ws,partial)).persistedCount,2);
   d=await json("/api/dashboard");
   assert.equal(d.total,"2246");assert.equal(d.last.complete,false);assert.deepEqual(d.last.missingIds,["100003"]);
@@ -162,8 +162,8 @@ try{
   assert.equal((await json("/api/dashboard")).total,"2246");
   await disconnectRaw();
   console.log("PASS independent DuckDB count, process restart and replay");
-  for(const query of ["sourceKind=unknown","sourceKind=leumi&sourceKind=leumi","sourceKind=","sourceKind=synthetic"]){assert.equal((await fetch(base+"/api/dashboard?"+query)).status,400);}
-  assert.equal((await fetch(base+"/browser/synthetic-client.mjs")).status,404);
+  for(const query of ["unexpected=1","limit=0","limit=2&limit=3","offset=-1"]){assert.equal((await fetch(base+"/api/dashboard?"+query)).status,400);}
+  assert.equal((await fetch(base+"/browser/nonexistent.mjs")).status,404);
   console.log("PASS single production receiver, restart, replay and external fixture");
 }finally{
   collector?.stop();sender?.stop();

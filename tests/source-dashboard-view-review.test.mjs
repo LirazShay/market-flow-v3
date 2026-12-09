@@ -8,7 +8,7 @@ async function review(){
  const requests=[];let tick;
  mountDashboard({document:doc,schedule:fn=>tick=fn,timeoutSignal:()=>undefined,fetch:url=>new Promise((resolve,reject)=>requests.push({url,resolve,reject}))});
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve()};
- const payload={sourceKind:"leumi",ingressSourceKind:"leumi",connected:1,ingress:{rowsPerSecond:1,last:null},lastError:null,total:"26",receivedRate:1,storedRate:1,measurementIntervalMs:1000,last:null,readAt:"fixture",offset:0,limit:25,rows:[{sourceKind:"leumi",securityId:"100001",market:{Key:"100001",LastKnownRate:0}}]};
+ const payload={connected:1,ingress:{rowsPerSecond:1,last:null},lastError:null,total:"26",receivedRate:1,storedRate:1,measurementIntervalMs:1000,last:null,readAt:"fixture",offset:0,limit:25,rows:[{securityId:"100001",market:{Key:"100001",LastKnownRate:0}}]};
  const reply=(i,p)=>requests[i].resolve({ok:true,json:async()=>p});
  reply(0,payload);await flush();check(els.total.textContent==="26"&&els.body.children.length===1,"initial rows rendered");
  els.body.children[0].children[5].children[0].onclick();check(!els.detail.hidden&&els.raw.textContent.includes("100001"),"record details");

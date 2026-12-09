@@ -19,10 +19,10 @@ async function deny(originValue,protocols){
  try{await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("Handshake timeout")),3000);ws.on("error",()=>{clearTimeout(timer);resolve();});ws.on("unexpected-response",(req,res)=>{clearTimeout(timer);res.resume();res.statusCode===403?resolve():reject(Error("Wrong rejection status"));});ws.on("open",()=>{clearTimeout(timer);reject(Error("Unexpected acceptance"));});});}finally{if(ws.readyState!==WebSocket.CLOSED)ws.terminate();}
 }
 try{
- store=await openDuckStore(join(dir,"test.duckdb"),{allowedSources:["leumi"]});
+ store=await openDuckStore(join(dir,"test.duckdb"));
  app=createLocalServer({persist:store.persist,dashboard:store.dashboard,onEvent:()=>{}});
  await app.listen();listening=true;
- assert.equal((await json("/health")).sourceKind,"leumi");
+ assert.equal((await json("/health")).storageConfigured,true);
  await deny(origin,["wrong-protocol"]);
  console.log("PASS protocol rejection");
  let requests=0;
@@ -36,8 +36,8 @@ try{
  client=startLeumiClient({origin,source,collectorFactory:opts=>createCollector({...opts,schedule:()=>1,cancel:()=>{}}),socketFactory:(url,protocols)=>{socket=new WebSocket(url,protocols,{origin:"http://fixture.example.invalid"});return socket;},onEvent:e=>{if(e.type==="persisted"){confirmed=true;client.stop();}}});
  await until(()=>confirmed,"durable fixture acknowledgement");
  assert.equal(requests,2);assert.equal(client.state().confirmedBatches,1);assert.equal(client.state().pendingBatches,0);
- const view=await json("/api/dashboard?sourceKind=leumi");
- assert.equal(view.total,"1");assert.equal(view.ingressSourceKind,"leumi");assert.equal(view.last.expectedCount,2);assert.deepEqual(view.last.missingIds,["100002"]);assert.equal(view.rows[0].market.LastKnownRate,0);assert.equal(view.rows[0].market.BuyLimit1,null);
- assert.equal((await fetch(base+"/api/dashboard?sourceKind=synthetic")).status,400);
- console.log("PASS local WebSocket, adapter fixture, durable DuckDB ACK and source-scoped HTTP view");
+ const view=await json("/api/dashboard");
+ assert.equal(view.total,"1");assert.equal(view.last.expectedCount,2);assert.deepEqual(view.last.missingIds,["100002"]);assert.equal(view.rows[0].market.LastKnownRate,0);assert.equal(view.rows[0].market.BuyLimit1,null);
+ assert.equal((await fetch(base+"/api/dashboard?unexpected=1")).status,400);
+ console.log("PASS local WebSocket, adapter fixture, durable DuckDB ACK and HTTP view");
 }finally{client?.stop();socket?.terminate();try{if(listening)await app.close();}finally{try{if(store)await store.close();}finally{await rm(dir,{recursive:true,force:true});}}}

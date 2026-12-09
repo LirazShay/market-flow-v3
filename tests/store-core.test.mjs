@@ -6,7 +6,7 @@ async function testStore(createStore,canonical){
   let committed=[],pending=null,fail="",events=[];
   const db={
     async begin(){events.push("begin");pending=committed.slice();},
-    async lookup(id,sourceKind){return (pending??committed).filter(r=>r.batch_id===id&&r.source_kind===sourceKind);},
+    async lookup(id){return (pending??committed).filter(r=>r.batch_id===id);},
     async insert(rows){events.push("insert");pending.push(...rows.map(r=>({...r,stored_at:"2026-01-01T10:00:03.000Z"})));if(fail==="insert")throw Error("insert");if(fail==="short")pending.pop();},
     async commit(){events.push("commit");if(fail==="commit")throw Error("commit");committed=pending;pending=null;},
     async rollback(){events.push("rollback");pending=null;if(fail==="rollback")throw Error("rollback");},
@@ -15,7 +15,7 @@ async function testStore(createStore,canonical){
   };
   const time="2026-01-01T10:00:01.000Z",received="2026-01-01T10:00:02.000Z";
   const store=createStore({db,hash:s=>s,validate:()=>{},now:()=>received});
-  function batch(id,n=2){return {batchId:id,sourceKind:"synthetic",collectedAt:time,expectedCount:n,receivedCount:n,complete:true,missingIds:[],records:Array.from({length:n},(_,i)=>({measurementId:JSON.stringify([id,String(i)]),securityId:String(i),measuredAt:time,market:{zero:0,empty:"",nil:null},sourceTimes:{trade_time:"10:00"}}))};}
+  function batch(id,n=2){return {batchId:id,collectedAt:time,expectedCount:n,receivedCount:n,complete:true,missingIds:[],records:Array.from({length:n},(_,i)=>({measurementId:JSON.stringify([id,String(i)]),securityId:String(i),measuredAt:time,market:{zero:0,empty:"",nil:null},sourceTimes:{trade_time:"10:00"}}))};}
   const a=batch("a");a.records[0].securityName=null;
   check((await store.persist(a)).committed&&events.at(-1)==="commit"&&committed.length===2,"commit before success");
   check(committed[0].security_name_present&&!committed[1].security_name_present,"null name differs from missing name");

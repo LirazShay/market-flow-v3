@@ -1,0 +1,30 @@
+import {buildBatch} from "../browser/collector.mjs";
+import {validateBatch,marketFields} from "../browser/contract.mjs";
+import {handleBatch} from "../server/protocol.mjs";
+import {createIngressGate} from "../server/ingress-gate.mjs";
+const checks=[];const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
+const t="2026-01-01T10:00:01.000Z",id="123456";
+const batch={type:"batch",...buildBatch({expectedIds:[id],records:[{securityId:id,measuredAt:t,market:{Key:id,LastKnownRate:100},sourceTimes:{}}]},"fixture",t)};
+const wire=JSON.stringify(batch);
+check(validateBatch(batch)===batch&&marketFields.length===60,"single market contract");
+check((await handleBatch(wire,{})).close===1013,"no storage no receipt");
+check((await handleBatch("{bad",{})).close===1007,"bad JSON");
+check((await handleBatch(wire,{maxBytes:2})).close===1009,"message size bound");
+let writes=0;
+const persist=async()=>{writes++;return {committed:true,persistedCount:1};};
+for(const invalid of [{...batch,version:1},{...batch,other:"bad"},{...batch,receivedCount:0}]){
+ check((await handleBatch(JSON.stringify(invalid),{persist})).reply.code==="INVALID_BATCH","invalid envelope rejected");
+}
+check(writes===0,"invalid batches never written");
+let release;const pending=handleBatch(wire,{persist:()=>new Promise(r=>release=r)});
+let done=false;pending.then(()=>done=true);await Promise.resolve();
+check(!done,"receipt awaits commit");
+release({committed:true,persistedCount:1});
+check(JSON.stringify((await pending).reply)===JSON.stringify({version:2,type:"persisted",batchId:"fixture",persistedCount:1}),"one receipt format");
+for(const result of [{committed:false,persistedCount:1},{committed:true,persistedCount:0}])check((await handleBatch(wire,{persist:async()=>result})).close===1011,"invalid durable confirmation");
+check((await handleBatch(wire,{persist:async()=>{throw Error("disk");}})).close===1011,"storage failure no receipt");
+check((await handleBatch(wire,{persist:async()=>{throw Object.assign(Error("conflict"),{code:"BATCH_CONFLICT"});}})).reply.code==="BATCH_CONFLICT","conflict rejection");
+const gate=createIngressGate();let finish;const running=gate.run(()=>new Promise(r=>finish=r));
+await Promise.resolve();check((await gate.run(()=>{throw Error("unexpected");})).close===1013,"gate rejects concurrent batch");
+let drained=false;const drain=gate.drain().then(()=>drained=true);await Promise.resolve();check(!drained,"shutdown waits for write");finish({reply:{type:"persisted"}});await running;await drain;check(drained&&!gate.busy(),"drain complete");
+for(const label of checks)console.log("PASS",label);
