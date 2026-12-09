@@ -13,6 +13,7 @@ async function reviewDashboardView(){
   const payload=(kind,over={})=>({sourceKind:kind,ingressSourceKind:"synthetic",connected:kind==="synthetic"?1:0,ingress:kind==="synthetic"?{rowsPerSecond:1,last:null}:null,lastError:null,total:"26",receivedRate:1,storedRate:1,measurementIntervalMs:1000,last:null,readAt:"fixture",offset:0,limit:25,rows:[{sourceKind:kind,securityId:kind==="synthetic"?"SYN-0001":"123456",market:{Key:kind,Rate:0}}],...over});
   const reply=(i,data)=>requests[i].resolve({ok:true,json:async()=>data});
   const select=kind=>{get("source-kind").value=kind;get("source-kind").onchange();};
+  get("start").onclick();check(starts===0,"start waits for known ingress mode");
   reply(0,payload("synthetic"));await flush();
   check(get("body").children.length===1&&get("total").textContent==="26","initial table rendered");
   const oldButton=get("body").children[0].children[5].children[0];oldButton.onclick();
@@ -39,7 +40,12 @@ async function reviewDashboardView(){
   select("leumi");reply(8,payload("leumi",{connected:1}));await flush();
   check(!get("error").hidden&&get("body").children.length===0,"foreign ingress telemetry not rendered");
   get("stop").onclick();failResume=true;get("resume").onclick();
+  check(stops===1&&resumes===0&&get("resume").disabled,"unknown ingress disables resume");
+  tick();reply(9,payload("leumi"));await flush();get("resume").onclick();
   check(stops===1&&resumes===1&&!get("collector-error").hidden&&get("queue").textContent.includes("3"),"resume failure preserves queue and reports separately");
+  tick();reply(10,payload("leumi",{ingressSourceKind:"leumi",connected:1,ingress:{rowsPerSecond:1,last:null}}));await flush();
+  get("resume").onclick();get("start").onclick();
+  check(get("start").disabled&&get("resume").disabled&&resumes===1&&get("connection").textContent==="מחובר","active market mode disables synthetic controls and renders connection");
   check(starts===1,"no implicit collector restart");
   check(typeof listener==="function"&&!get("pending-warning").hidden,"pending queue installs warning even when stopped");
   let prevented=false;const event={preventDefault(){prevented=true;}};listener(event);check(prevented&&event.returnValue==="","navigation warning requests browser confirmation");
