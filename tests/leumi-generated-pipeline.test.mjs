@@ -1,6 +1,6 @@
 import {readFile} from "node:fs/promises";
 import {marketFields,validateBatch,handleBatch} from "../server/protocol.mjs";
-import {createIngressConfig,allowConfiguredUpgrade} from "../server/ingress-config.mjs";
+import {allowConfiguredUpgrade} from "../server/ingress-config.mjs";
 import {createStore} from "../server/store-core.mjs";
 import {createIngressGate} from "../server/ingress-gate.mjs";
 
@@ -8,7 +8,6 @@ async function reviewGeneratedPipeline(bundle){
  const checks=[];const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
  const clone=x=>JSON.parse(JSON.stringify(x));
  const origin="https://market.example.invalid";
- const config=createIngressConfig({sourceKind:"leumi"});
  let clock=Date.parse("2026-01-01T12:00:00.000Z"),serial=0,rows=[],tx=null,releaseCommit,holdCommit=new Promise(resolve=>releaseCommit=resolve),commits=0;
  class FakeDate extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return clock;}}
  const db={async begin(){tx=clone(rows);},async lookup(id,kind){return clone(tx.filter(r=>r.batch_id===id&&r.source_kind===kind));},async insert(input){tx.push(...clone(input).map(r=>({...r,stored_at:new FakeDate().toISOString()})));},async commit(){if(holdCommit)await holdCommit;rows=tx;tx=null;commits++;},async rollback(){tx=null;},async count(kind){return String(rows.filter(r=>r.source_kind===kind).length);},async dashboard(page){return {...page,rows:clone(rows.filter(r=>r.source_kind===page.sourceKind).slice(page.offset,page.offset+page.limit))};},async close(){}};
@@ -29,7 +28,7 @@ async function reviewGeneratedPipeline(bundle){
  };
  class FakeSocket{
    constructor(url,protocols){
-     if(url!=="ws://127.0.0.1:8765/ingest"||!allowConfiguredUpgrade({host:"127.0.0.1:8765",origin,path:"/ingest",protocols:protocols.join(", ")},config))throw Error("Denied fixture socket");
+     if(url!=="ws://127.0.0.1:8765/ingest"||!allowConfiguredUpgrade({host:"127.0.0.1:8765",origin,path:"/ingest",protocols:protocols.join(", ")}))throw Error("Denied fixture socket");
      this.handlers={};this.closed=false;this.protocol="marketflow-v1";sockets.push(this);
    }
    addEventListener(k,fn){(this.handlers[k]??=[]).push(fn);}
