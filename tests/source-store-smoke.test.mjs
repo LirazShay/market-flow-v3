@@ -7,7 +7,7 @@ async function sourceStoreSmoke({createStore,buildBatch,validateBatch,marketFiel
   const t="2026-01-01T10:00:01.000Z",r="2026-01-01T10:00:02.000Z",s="2026-01-01T10:00:03.000Z";
   const clone=x=>JSON.parse(JSON.stringify(x));
   function batch(kind,bid="same",value=100){
-    const id=kind==="synthetic"?"SYN-0001":"123456";
+    const id="123456";
     return {type:"batch",...buildBatch({expectedIds:[id],records:[{securityId:id,measuredAt:t,market:{Key:id,LastKnownRate:value},sourceTimes:{}}]},bid,t,kind)};
   }
   const rejects=async(fn,code)=>{try{await fn();return false;}catch(e){return !code||e.code===code;}};
@@ -17,18 +17,20 @@ async function sourceStoreSmoke({createStore,buildBatch,validateBatch,marketFiel
     async commit(){rows=tx;tx=null;},async rollback(){tx=null;},async count(kind){return String(rows.filter(x=>x.source_kind===kind).length);},
     async dashboard(p){return {...p,rows:clone(rows.filter(x=>x.source_kind===p.sourceKind).slice(p.offset,p.offset+p.limit))};},async close(){}};
   const store=createStore({db,hash:x=>x,validate:b=>validateBatch(b,marketFields,b.sourceKind),now:()=>r});
-  const a=batch("synthetic"),b=batch("leumi");
-  check((await store.persist(a)).committed&&(await store.persist(b)).committed&&rows.length===2,"same batch identifier across sources stored independently");
-  check(rows[0].measurement_id!==rows[1].measurement_id,"legacy and source-qualified primary keys distinct");
-  check((await store.persist(a)).replay&&(await store.persist(b,{receivedAt:s})).replay&&rows.length===2,"source-specific replay does not duplicate");
+  const b=batch("leumi");
+  // Emulate a pre-existing row with a different historical format, without using the removed generator.
+  const old={source_kind:"retired",measurement_id:"old",batch_id:"same",received_at:r,stored_at:s};rows.push(old);
+  check((await store.persist(b)).committed&&rows.length===2,"existing historical row does not collide with current batch");
+  check(rows[0].measurement_id!==rows[1].measurement_id,"existing identity preserved");
+  check((await store.persist(b,{receivedAt:s})).replay&&rows.length===2,"replay does not duplicate");
   check(rows.every(x=>x.received_at===r),"replay retains original receipt");
   check(await rejects(()=>store.persist(batch("leumi","same",101)),"BATCH_CONFLICT")&&rows.length===2,"conflicting replay isolated");
   await store.persist(batch("leumi","new"));
-  check(await store.count()==="1"&&await store.count("leumi")==="2","default and explicit counts scoped");
-  check((await store.dashboard({limit:10,offset:0})).rows.every(x=>x.source_kind==="synthetic"),"legacy dashboard default scoped");
+  check(await store.count()==="2","fixed format count excludes historical rows");
+  check((await store.dashboard({limit:10,offset:0})).rows.every(x=>x.source_kind==="leumi"),"fixed dashboard excludes historical rows");
   const p={limit:1,offset:1,sourceKind:"leumi"},pending=store.dashboard(p);p.sourceKind="synthetic";
   const view=await pending;check(view.sourceKind==="leumi"&&view.rows.length===1&&view.rows[0].source_kind==="leumi","pagination source snapshot immutable");
-  check(await rejects(()=>store.count("other"))&&await rejects(()=>store.dashboard({limit:1,offset:0,sourceKind:"other"})),"unknown read source rejected");
+  check(await rejects(()=>store.dashboard({limit:1,offset:0,sourceKind:"other"})),"unknown read format rejected");
   check(await rejects(()=>store.dashboard({limit:101,offset:0})),"invalid page rejected at store");
   check(parsePage(params("sourceKind=leumi&limit=5")).sourceKind==="leumi","explicit source accepted in query");
   for(const q of ["sourceKind=other","sourceKind=","sourceKind=leumi&sourceKind=synthetic"])check(await rejects(()=>parsePage(params(q))),"invalid source query "+q);

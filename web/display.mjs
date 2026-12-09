@@ -12,7 +12,7 @@ function requireSourceView(data,sourceKind,page=null){
   if(page){
     if(data.limit!==page.limit||data.offset!==page.offset||data.rows.length>page.limit||
       typeof data.total!=="string"||!/^(0|[1-9][0-9]*)$/.test(data.total)||
-      !["synthetic","leumi"].includes(data.ingressSourceKind)||
+      data.ingressSourceKind!=="leumi"||
       !Number.isSafeInteger(data.connected)||data.connected<0||
       ![data.receivedRate,data.storedRate].every(v=>typeof v==="number"&&Number.isFinite(v)&&v>=0)||
       !(data.measurementIntervalMs===null||typeof data.measurementIntervalMs==="number"&&Number.isFinite(data.measurementIntervalMs)&&data.measurementIntervalMs>=0)||

@@ -13,7 +13,7 @@ async function reviewBudget(){
  const db={async begin(){begins++;tx=clone(rows);},async lookup(id,kind){return clone(tx.filter(x=>x.batch_id===id&&x.source_kind===kind));},async insert(input){tx.push(...clone(input).map(x=>({...x,stored_at:t})));},async commit(){rows=tx;tx=null;},async rollback(){tx=null;},async count(kind){return String(rows.filter(x=>x.source_kind===kind).length);},async close(){}};
  const store=createStore({db,hash:()=>"a".repeat(64),validate:b=>validateBatch(b,marketFields,b.sourceKind),now:()=>t});
  function make(n,received,bid){
-  const ids=Array.from({length:n},(_,i)=>"SYN-"+String(i+1).padStart(4,"0"));
+  const ids=Array.from({length:n},(_,i)=>String(100001+i));
   return {type:"batch",...buildBatch({expectedIds:ids,records:ids.slice(0,received).map(securityId=>({securityId,measuredAt:t,market:{Key:securityId,LastKnownRate:100},sourceTimes:{}}))},bid,t)};
  }
  const typical=make(561,281,"typical");

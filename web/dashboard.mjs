@@ -11,9 +11,8 @@ function errors(){
 }
 function cell(tag,value){const node=document.createElement(tag);node.textContent=String(value??"—");return node;}
 function renderMetrics(data,meta){
-  const active=data.ingressSourceKind===selectedSource;
-  put("source-status",active?(data.connected?"מקלט מקומי פעיל — משדר מחובר":"מקלט מקומי פעיל — ממתין למשדר"):"מקלט נתוני שוק אינו פעיל");
-  put("connection",active?(data.connected?"מחובר":"מנותק"):"קליטה לא מופעלת");
+  put("source-status",data.connected?"מקלט מקומי פעיל — משדר מחובר":"מקלט מקומי פעיל — ממתין למשדר");
+  put("connection",data.connected?"מחובר":"מנותק");
   put("total",data.total);put("coverage",data.last?data.last.receivedCount+" / "+data.last.expectedCount:"—");
   put("receive-rate",data.receivedRate.toFixed(1));put("store-rate",data.storedRate.toFixed(1));
   put("interval",data.measurementIntervalMs===null?"—":data.measurementIntervalMs.toFixed(0));
@@ -42,14 +41,13 @@ function renderRows(data){
   nextDisabled=BigInt(offset+data.rows.length)>=BigInt(data.total)||data.rows.length===0;
 }
 const controller=createRefreshController({
-  sourceKind:selectedSource,
-  request:async({limit,offset,sourceKind})=>{
-    const response=await fetch("/api/dashboard?limit="+limit+"&offset="+offset+"&sourceKind="+encodeURIComponent(sourceKind),{cache:"no-store",signal:timeoutSignal()});
+  request:async({limit,offset})=>{
+    const response=await fetch("/api/dashboard?limit="+limit+"&offset="+offset,{cache:"no-store",signal:timeoutSignal()});
     if(!response.ok)throw Error("HTTP "+response.status);
-    return requireSourceView(await response.json(),sourceKind,{limit,offset});
+    return requireSourceView(await response.json(),selectedSource,{limit,offset});
   },
-  onData:(data,meta)=>{if(meta.sourceKind!==selectedSource)return;renderMetrics(data,meta);if(meta.table)renderRows(data);readFailed=false;errors();},
-  onError:(error,meta)=>{if(meta.sourceKind!==selectedSource)return;readFailed=true;put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");put("source-status","מצב מקור לא ידוע — הקריאה נכשלה");if(meta.table){tableFailed=true;put("table-status",tableKey===null?"טעינת העמוד נכשלה; אין נתונים מוצגים":"טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},
+  onData:(data,meta)=>{renderMetrics(data,meta);if(meta.table)renderRows(data);readFailed=false;errors();},
+  onError:(error,meta)=>{readFailed=true;put("read-status","קריאה נכשלה: "+String(error?.message??error));put("connection","לא ידוע");put("source-status","מצב מקור לא ידוע — הקריאה נכשלה");if(meta.table){tableFailed=true;put("table-status",tableKey===null?"טעינת העמוד נכשלה; אין נתונים מוצגים":"טעינת העמוד נכשלה; מוצג העמוד הקודם");}errors();},
   onBusy:busy=>{$("prev").disabled=busy||offset===0;$("next").disabled=busy||tableFailed||nextDisabled;}
 });
 let nextDisabled=true;

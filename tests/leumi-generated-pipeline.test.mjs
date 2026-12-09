@@ -57,7 +57,7 @@ async function reviewGeneratedPipeline(bundle){
  check(!listeners.has("beforeunload")&&app.state().pendingBatches===0,"confirmed queue removes warning");
  const view=await store.dashboard({limit:25,offset:0,sourceKind:"leumi"}),row=view.rows[0];
  check(row.security_id==="100001"&&row.security_name==="Fixture A"&&row.market.LastKnownRate===0&&row.market.BuyLimit1===null&&row.source_times.LastDealTimeOnly===""&&row.missing_ids[0]==="100002"&&!row.complete,"source-scoped readback preserves raw values and partial coverage");
- check(await store.count()==="0"&&await store.count("leumi")==="1","synthetic and market history separated");
+ check(await store.count()==="1","fixed format count matches persisted market history");
  if(requests.length===2)fire(1000,true);
  await flush();check(requests.length===3,"new collection resumes after replay confirmation");
  releaseNext({ok:false,status:403});await flush();

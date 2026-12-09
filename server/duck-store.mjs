@@ -2,8 +2,8 @@ import { DuckDBInstance } from "@duckdb/node-api";
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { createStore, canonical } from "./store-core.mjs";
-import { validateBatch, marketFields, requireSourceKind } from "../browser/contract.mjs";
+import { createStore } from "./store-core.mjs";
+import { validateBatch, marketFields } from "../browser/contract.mjs";
 import { mapDashboard } from "./dashboard-core.mjs";
 
 const SCHEMA = `
@@ -55,9 +55,7 @@ SELECT
 FROM json_each(CAST($1 AS JSON)) AS j
 `;
 
-export async function openDuckStore(path="data/market.duckdb",{allowedSources=["synthetic"]}={}){
-  if(!Array.isArray(allowedSources)||!allowedSources.length)throw Error("Invalid allowed sources");
-  const sources=new Set(allowedSources.map(kind=>requireSourceKind(kind)));
+export async function openDuckStore(path="data/market.duckdb"){
   if(typeof path!=="string"||!path.trim()||path===":memory:")throw new Error("Persistent file required");
   const file=resolve(path);
   await mkdir(dirname(file),{recursive:true});
@@ -115,8 +113,6 @@ export async function openDuckStore(path="data/market.duckdb",{allowedSources=["
     close(){try{connection.closeSync();}finally{instance.closeSync();}}
   };
   return createStore({db,hash:text=>createHash("sha256").update(text).digest("hex"),validate:batch=>{
-    const kind=requireSourceKind(batch.sourceKind);
-    if(!sources.has(kind))throw Error("Source not enabled for storage");
-    validateBatch(batch,marketFields,kind);
+    validateBatch(batch,marketFields);
   }});
 }

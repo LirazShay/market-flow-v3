@@ -10,7 +10,7 @@ async function reviewProductionView(){
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  const payload={sourceKind:"leumi",ingressSourceKind:"leumi",connected:0,ingress:{rowsPerSecond:0,last:null},lastError:null,total:"0",receivedRate:0,storedRate:0,measurementIntervalMs:null,last:null,readAt:"fixture",offset:0,limit:25,rows:[]};
  const reply=(i,data)=>requests[i].resolve({ok:true,json:async()=>data});
- check(requests[0].url.includes("sourceKind=leumi"),"production starts directly on market source");
+ check(requests[0].url==="/api/dashboard?limit=25&offset=0","production needs no source selection");
  reply(0,payload);await flush();check(els.connection.textContent==="מנותק"&&els.total.textContent==="0"&&els.error.hidden,"disconnected production view works without simulator controls");
  tick();reply(1,{...payload,connected:1});await flush();check(els.connection.textContent==="מחובר","production renders external connection");
  tick();reply(2,{...payload,sourceKind:"synthetic"});await flush();check(!els.error.hidden,"wrong source rejected");

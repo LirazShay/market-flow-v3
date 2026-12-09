@@ -59,7 +59,7 @@ function createStore({db,hash,validate,now=()=>new Date().toISOString(),maxPendi
       const snapshot=JSON.parse(JSON.stringify(batch)),fingerprint=hash(canonical(snapshot));
       const rows=snapshot.records.map(r=>({
         measurement_id:r.measurementId,batch_id:snapshot.batchId,batch_hash:fingerprint,
-        source_kind:snapshot.sourceKind,security_id:r.securityId,
+        source_kind:"leumi",security_id:r.securityId,
         security_name:r.securityName??null,security_name_present:Object.hasOwn(r,"securityName"),
         measured_at:r.measuredAt,collected_at:snapshot.collectedAt,received_at:receivedAt,
         expected_count:snapshot.expectedCount,received_count:snapshot.receivedCount,complete:snapshot.complete,
@@ -69,21 +69,19 @@ function createStore({db,hash,validate,now=()=>new Date().toISOString(),maxPendi
       return serialize(async()=>{
         try{await db.begin();}catch(error){broken=true;throw error;}
         try{
-          const existing=await db.lookup(snapshot.batchId,snapshot.sourceKind),replay=existing.length!==0;
+          const existing=await db.lookup(snapshot.batchId,"leumi"),replay=existing.length!==0;
           if(replay){if(!matchesStoredRows(rows,existing,{replay:true}))throw conflict();}
-          else{await db.insert(rows);if(!matchesStoredRows(rows,await db.lookup(snapshot.batchId,snapshot.sourceKind)))throw Error("Inserted content verification failed");}
+          else{await db.insert(rows);if(!matchesStoredRows(rows,await db.lookup(snapshot.batchId,"leumi")))throw Error("Inserted content verification failed");}
           await db.commit();return {committed:true,persistedCount:rows.length,replay};
         }catch(error){try{await db.rollback();}catch{broken=true;}throw error;}
       });
     }catch(error){return Promise.reject(error);}
   }
-  function count(sourceKind="synthetic"){
-    try{requireSourceKind(sourceKind);return serialize(()=>db.count(sourceKind));}catch(error){return Promise.reject(error);}
-  }
+  function count(){return serialize(()=>db.count("leumi"));}
   function dashboard(page){
     try{
-      const sourceKind=page.sourceKind===undefined?"synthetic":page.sourceKind;
-      requireSourceKind(sourceKind);
+      if(page.sourceKind!==undefined)requireSourceKind(page.sourceKind);
+      const sourceKind="leumi";
       const {limit,offset}=page;
       if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>Number.MAX_SAFE_INTEGER-100)throw Error("Invalid page");
       return serialize(()=>db.dashboard({limit,offset,sourceKind}));
