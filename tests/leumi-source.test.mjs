@@ -22,9 +22,9 @@ async function reviewLeumiSource(){
  check(calls.every(c=>c.opts.method==="GET"&&c.opts.credentials==="omit"&&c.opts.redirect==="error"&&c.url.startsWith(origin+"/")),"credential-free read-only requests confined to configured origin");
  check(calls.every((c,i)=>i===0||c.ms-calls[i-1].ms>=1000),"minimum spacing maintained");
  const r=first.records[0];check(r.market.LastKnownRate===0&&r.market.BuyLimit1===null&&r.sourceTimes.trade_time===""&&!Object.hasOwn(r.market,"DailyTurnover"),"zero null empty and absent preserved");
- const batch={type:"batch",...buildBatch(first,"fixture",t,"leumi")};check(validateBatch(batch,marketFields,"leumi")===batch,"actual shared batch contract accepts source output");
+ const batch={type:"batch",...buildBatch(first,"fixture",t)};check(validateBatch(batch)===batch,"actual shared batch contract accepts source output");
  partial=true;const second=await reader();check(calls.length===6&&second.records.length===188,"universe reused; missing records not invented");
- const partialBatch=buildBatch(second,"partial",t,"leumi");check(!partialBatch.complete&&partialBatch.missingIds.length===2,"partial coverage explicit");
+ const partialBatch=buildBatch(second,"partial",t);check(!partialBatch.complete&&partialBatch.missingIds.length===2,"partial coverage explicit");
  fail=true;check(await rejects(()=>reader()),"refusal stops collection");
  const count=calls.length;check(await rejects(()=>reader())&&calls.length===count,"no retry or further requests after refusal");
  check(await rejects(()=>Promise.resolve(parseUniverse(universe([1,1])))),"duplicate universe fails");

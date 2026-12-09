@@ -1,5 +1,6 @@
 import {readFile} from "node:fs/promises";
-import {marketFields,validateBatch,handleBatch} from "../server/protocol.mjs";
+import {handleBatch} from "../server/protocol.mjs";
+import {validateBatch} from "../browser/contract.mjs";
 import {allowConfiguredUpgrade} from "../server/ingress-config.mjs";
 import {createStore} from "../server/store-core.mjs";
 import {createIngressGate} from "../server/ingress-gate.mjs";
@@ -10,8 +11,8 @@ async function reviewGeneratedPipeline(bundle){
  const origin="https://market.example.invalid";
  let clock=Date.parse("2026-01-01T12:00:00.000Z"),serial=0,rows=[],tx=null,releaseCommit,holdCommit=new Promise(resolve=>releaseCommit=resolve),commits=0;
  class FakeDate extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return clock;}}
- const db={async begin(){tx=clone(rows);},async lookup(id,kind){return clone(tx.filter(r=>r.batch_id===id&&r.source_kind===kind));},async insert(input){tx.push(...clone(input).map(r=>({...r,stored_at:new FakeDate().toISOString()})));},async commit(){if(holdCommit)await holdCommit;rows=tx;tx=null;commits++;},async rollback(){tx=null;},async count(kind){return String(rows.filter(r=>r.source_kind===kind).length);},async dashboard(page){return {...page,rows:clone(rows.filter(r=>r.source_kind===page.sourceKind).slice(page.offset,page.offset+page.limit))};},async close(){}};
- const store=createStore({db,hash:()=>"a".repeat(64),validate:b=>validateBatch(b,marketFields,b.sourceKind),now:()=>new FakeDate().toISOString()});
+ const db={async begin(){tx=clone(rows);},async lookup(id){return clone(tx.filter(r=>r.batch_id===id));},async insert(input){tx.push(...clone(input).map(r=>({...r,stored_at:new FakeDate().toISOString()})));},async commit(){if(holdCommit)await holdCommit;rows=tx;tx=null;commits++;},async rollback(){tx=null;},async count(){return String(rows.length);},async dashboard(page){return {...page,rows:clone(rows.slice(page.offset,page.offset+page.limit))};},async close(){}};
+ const store=createStore({db,hash:()=>"a".repeat(64),validate:validateBatch,now:()=>new FakeDate().toISOString()});
  const gate=createIngressGate(),sockets=[],requests=[],work=[],events=[],wires=[],timers=new Map(),listeners=new Map();
  let lose=true,releaseNext;
  const nextResponse=new Promise(resolve=>releaseNext=resolve);
@@ -29,12 +30,12 @@ async function reviewGeneratedPipeline(bundle){
  class FakeSocket{
    constructor(url,protocols){
      if(url!=="ws://127.0.0.1:8765/ingest"||!allowConfiguredUpgrade({host:"127.0.0.1:8765",origin,path:"/ingest",protocols:protocols.join(", ")}))throw Error("Denied fixture socket");
-     this.handlers={};this.closed=false;this.protocol="marketflow-v1";sockets.push(this);
+     this.handlers={};this.closed=false;this.protocol="marketflow-v2";sockets.push(this);
    }
    addEventListener(k,fn){(this.handlers[k]??=[]).push(fn);}
    emit(k,e={}){for(const fn of this.handlers[k]??[])fn(e);}
    close(){if(!this.closed){this.closed=true;this.emit("close");}}
-   send(wire){wires.push(wire);const p=gate.run(()=>handleBatch(wire,{marketFields,sourceKind:"leumi",persist:store.persist,receivedAt:new FakeDate().toISOString()})).then(result=>{
+   send(wire){wires.push(wire);const p=gate.run(()=>handleBatch(wire,{persist:store.persist,receivedAt:new FakeDate().toISOString()})).then(result=>{
      if(lose){lose=false;return result;}
      if(!this.closed){if(result.close)this.close();else this.emit("message",{data:JSON.stringify(result.reply)});}return result;
    });work.push(p);}
@@ -55,9 +56,9 @@ async function reviewGeneratedPipeline(bundle){
  fire(5000);await flush();fire(1000);await flush();sockets[1].emit("open");await flush();await work[1];await flush();
  check(wires[0]===wires[1]&&commits===2&&rows.length===1&&app.state().confirmedBatches===1,"exact replay without duplicate storage");
  check(!listeners.has("beforeunload")&&app.state().pendingBatches===0,"confirmed queue removes warning");
- const view=await store.dashboard({limit:25,offset:0,sourceKind:"leumi"}),row=view.rows[0];
- check(row.security_id==="100001"&&row.security_name==="Fixture A"&&row.market.LastKnownRate===0&&row.market.BuyLimit1===null&&row.source_times.LastDealTimeOnly===""&&row.missing_ids[0]==="100002"&&!row.complete,"source-scoped readback preserves raw values and partial coverage");
- check(await store.count()==="1","fixed format count matches persisted market history");
+ const view=await store.dashboard({limit:25,offset:0}),row=view.rows[0];
+ check(row.security_id==="100001"&&row.security_name==="Fixture A"&&row.market.LastKnownRate===0&&row.market.BuyLimit1===null&&row.source_times.LastDealTimeOnly===""&&row.missing_ids[0]==="100002"&&!row.complete,"readback preserves raw values and partial coverage");
+ check(await store.count()==="1","row count matches persisted market history");
  if(requests.length===2)fire(1000,true);
  await flush();check(requests.length===3,"new collection resumes after replay confirmation");
  releaseNext({ok:false,status:403});await flush();

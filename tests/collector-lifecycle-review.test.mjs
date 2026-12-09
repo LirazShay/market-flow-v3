@@ -6,7 +6,7 @@ async function reviewCollectorLifecycle({createCollector,createSourceClient}){
   const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
   function harness(){
     const deadlines=[],intervals=[],events=[],sent=[],pending=[],controllers=[];let seq=0;
-    const c=createCollector({sourceKind:"leumi",now:()=>t,newId:()=>String(++seq),send:b=>sent.push(b),onEvent:e=>events.push(e),
+    const c=createCollector({now:()=>t,newId:()=>String(++seq),send:b=>sent.push(b),onEvent:e=>events.push(e),
       source:({signal})=>new Promise((resolve,reject)=>pending.push({resolve,reject,signal})),
       schedule:(fn,ms)=>{const x={fn,ms,cancelled:false};intervals.push(x);return x;},cancel:x=>x.cancelled=true,
       scheduleDeadline:(fn,ms)=>{const x={fn,ms,cancelled:false};deadlines.push(x);return x;},cancelDeadline:x=>x.cancelled=true,
@@ -31,11 +31,11 @@ async function reviewCollectorLifecycle({createCollector,createSourceClient}){
   a.pending[2].reject(Error("cancelled provider"));await flush();check(a.events.at(-1).type==="cancelled"&&a.sent.length===1,"stop-related rejection not a false error");
   const b=harness();const work=b.c.collectOnce();b.deadlines[0].fn();b.pending[0].reject(Error("late failure"));
   check(await work===null&&b.events.filter(e=>e.type==="error").length===1,"timeout then rejection reported only once");
-  let releaseSend;const events=[];const c=createCollector({sourceKind:"leumi",source:async()=>fixture(),send:()=>new Promise(r=>releaseSend=r),now:()=>t,newId:()=>"handoff",onEvent:e=>events.push(e),makeAbort:()=>null,scheduleDeadline:()=>1,cancelDeadline:()=>{}});
+  let releaseSend;const events=[];const c=createCollector({source:async()=>fixture(),send:()=>new Promise(r=>releaseSend=r),now:()=>t,newId:()=>"handoff",onEvent:e=>events.push(e),makeAbort:()=>null,scheduleDeadline:()=>1,cancelDeadline:()=>{}});
   const w=c.collectOnce();await flush();c.stop();check(await c.collectOnce()===null,"stop does not permit overlapping in-flight handoff");
   releaseSend();check((await w).receivedCount===1&&events.at(-1).type==="handed-off","already dispatched handoff completes honestly");
   let stopSender=0,stopCollector=0;
-  try{createSourceClient({sourceKind:"leumi",source:()=>fixture(),senderFactory:()=>({start(){},stop(){stopSender++;},enqueue(){},state:()=>({})}),collectorFactory:()=>({start(){throw Error("start failed");},stop(){stopCollector++;}})});}catch{}
+  try{createSourceClient({source:()=>fixture(),senderFactory:()=>({start(){},stop(){stopSender++;},enqueue(){},state:()=>({})}),collectorFactory:()=>({start(){throw Error("start failed");},stop(){stopCollector++;}})});}catch{}
   check(stopSender===1&&stopCollector===1,"startup failure rolls back both components");
   let invalid=false;try{createCollector({source:()=>{},send:()=>{},acquisitionTimeoutMs:0});}catch{invalid=true;}
   check(invalid,"invalid deadline rejected");
